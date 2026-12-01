@@ -18,6 +18,8 @@ computing the F_CF fingerprint:
 -}
 module Canontra.Analysis.CFGCanonical
   ( canonicalizeCFGRPO
+  , computeDominators
+  , computeDominanceFrontiers
   , normalizeBranchConditions
   , pruneDeadBlocks
   , relabelRPO
@@ -28,6 +30,9 @@ module Canontra.Analysis.CFGCanonical
   , terminatesUnconditionally
   ) where
 
+import Control.Monad (forM_, when)
+import Control.Monad.ST (ST, runST)
+import qualified Data.IntMap.Strict as IM
 import Data.List (sortBy)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -35,6 +40,8 @@ import Data.Maybe (mapMaybe)
 import Data.Ord (comparing)
 import Data.Set (Set)
 import qualified Data.Set as Set
+import qualified Data.Vector.Unboxed.Mutable as MVU
+import Data.STRef (modifySTRef', newSTRef, readSTRef, writeSTRef)
 
 import Canontra.Analysis.CFG
   ( BasicBlock (..)
@@ -223,14 +230,196 @@ stripConditionNegation = \case
   _ -> Nothing
 
 -- ---------------------------------------------------------------------------
--- 2. CFG-Level Dominator / RPO & Branch Inversion Canonicalization
+-- 2. Lengauer-Tarjan Dominator Tree & Dominance Frontiers
+-- ---------------------------------------------------------------------------
+
+-- | Compute the immediate dominator map (@BlockId -> idom BlockId@) for all basic blocks
+-- reachable from 'cfgEntry' using the Lengauer-Tarjan algorithm in near-linear time
+-- via mutable unboxed ST arrays and link-eval path compression.
+computeDominators :: ControlFlowGraph -> Map BlockId BlockId
+computeDominators cfg = runST $ do
+  let entryId = cfgEntry cfg
+      blockIds = Set.toAscList $ Set.fromList $ entryId : map bbId (cfgBlocks cfg)
+      numAll = length blockIds
+  if numAll == 0
+    then pure Map.empty
+    else do
+      let idToDense = IM.fromList (zip blockIds [0 .. numAll - 1])
+          succDense = IM.fromListWith (++)
+            [ (uD, [vD])
+            | e <- cfgEdges cfg
+            , Just uD <- [IM.lookup (edgeFrom e) idToDense]
+            , Just vD <- [IM.lookup (edgeTo e) idToDense]
+            ]
+          entryD = IM.findWithDefault 0 entryId idToDense
+          blockArr = IM.fromList (zip [0 .. numAll - 1] blockIds)
+
+      -- Lengauer-Tarjan state arrays indexed by dense node id (0..numAll-1)
+      dfnum    <- MVU.replicate numAll (-1 :: Int)
+      parent   <- MVU.replicate numAll (-1 :: Int)
+      semi     <- MVU.replicate numAll (-1 :: Int)
+      ancestor <- MVU.replicate numAll (-1 :: Int)
+      best     <- MVU.replicate numAll (-1 :: Int)
+      idom     <- MVU.replicate numAll (-1 :: Int)
+      samedom  <- MVU.replicate numAll (-1 :: Int)
+      vertex   <- MVU.replicate numAll (-1 :: Int)
+      predsRef <- MVU.replicate numAll (0 :: Int)
+      _        <- MVU.read predsRef 0
+      bucketRef <- newSTRef (IM.empty :: IM.IntMap [Int])
+      predsMapRef <- newSTRef (IM.empty :: IM.IntMap [Int])
+      cntRef   <- newSTRef (0 :: Int)
+
+      let dfs p u = do
+            d <- MVU.read dfnum u
+            when (d == -1) $ do
+              curN <- readSTRef cntRef
+              writeSTRef cntRef (curN + 1)
+              MVU.write dfnum u curN
+              MVU.write vertex curN u
+              MVU.write semi u u
+              MVU.write best u u
+              MVU.write parent u p
+              forM_ (IM.findWithDefault [] u succDense) $ \v -> do
+                modifySTRef' predsMapRef (IM.insertWith (++) v [u])
+                dfs u v
+
+      dfs (-1) entryD
+      nReach <- readSTRef cntRef
+      predsMap <- readSTRef predsMapRef
+
+      let link anc v = MVU.write ancestor v anc
+
+          compress v = do
+            a <- MVU.read ancestor v
+            when (a /= -1) $ do
+              aa <- MVU.read ancestor a
+              when (aa /= -1) $ do
+                compress a
+                bV <- MVU.read best v
+                bA <- MVU.read best a
+                sBV <- MVU.read semi bV
+                sBA <- MVU.read semi bA
+                dSBV <- MVU.read dfnum sBV
+                dSBA <- MVU.read dfnum sBA
+                when (dSBA < dSBV) $
+                  MVU.write best v bA
+                aa' <- MVU.read ancestor a
+                MVU.write ancestor v aa'
+
+          eval v = do
+            a <- MVU.read ancestor v
+            if a == -1
+              then pure v
+              else do
+                compress v
+                MVU.read best v
+
+      -- Process vertices in reverse DFS order (skip root dfnum == 0)
+      forM_ [nReach - 1, nReach - 2 .. 1] $ \i -> do
+        n <- MVU.read vertex i
+        p <- MVU.read parent n
+        let ps = IM.findWithDefault [] n predsMap
+        sInit <- foldrM_LT
+          (\v sCur -> do
+            dV <- MVU.read dfnum v
+            if dV == -1
+              then pure sCur
+              else do
+                u' <- eval v
+                sU' <- MVU.read semi u'
+                dSU' <- MVU.read dfnum sU'
+                dSCur <- MVU.read dfnum sCur
+                pure (if dSU' < dSCur then sU' else sCur))
+          p
+          ps
+        MVU.write semi n sInit
+        modifySTRef' bucketRef (IM.insertWith (++) sInit [n])
+        link p n
+        bMap <- readSTRef bucketRef
+        let pBucket = IM.findWithDefault [] p bMap
+        modifySTRef' bucketRef (IM.delete p)
+        forM_ pBucket $ \v -> do
+          u <- eval v
+          sU <- MVU.read semi u
+          sV <- MVU.read semi v
+          dSU <- MVU.read dfnum sU
+          dSV <- MVU.read dfnum sV
+          if dSU < dSV
+            then MVU.write samedom v u
+            else MVU.write idom v p
+
+      -- Second pass: resolve deferred same-dominator nodes
+      forM_ [1 .. nReach - 1] $ \i -> do
+        n <- MVU.read vertex i
+        sd <- MVU.read samedom n
+        when (sd /= -1) $ do
+          idomSD <- MVU.read idom sd
+          MVU.write idom n idomSD
+
+      -- Collect final Map BlockId BlockId
+      let collect i acc
+            | i >= nReach = pure acc
+            | otherwise = do
+                n <- MVU.read vertex i
+                let origN = IM.findWithDefault entryId n blockArr
+                if i == 0
+                  then collect (i + 1) (Map.insert origN origN acc)
+                  else do
+                    domD <- MVU.read idom n
+                    let origDom = if domD >= 0 then IM.findWithDefault entryId domD blockArr else entryId
+                    collect (i + 1) (Map.insert origN origDom acc)
+      collect 0 Map.empty
+  where
+    foldrM_LT :: (Int -> Int -> ST s Int) -> Int -> [Int] -> ST s Int
+    foldrM_LT _ acc []     = pure acc
+    foldrM_LT f acc (x:xs) = do
+      acc' <- foldrM_LT f acc xs
+      f x acc'
+
+-- | Compute the Dominance Frontier (@DF[b]@) for every reachable basic block using
+-- the Cooper-Harvey-Kennedy iterative predecessor-walk algorithm.
+computeDominanceFrontiers
+  :: ControlFlowGraph
+  -> Map BlockId BlockId
+  -> Map BlockId (Set BlockId)
+computeDominanceFrontiers cfg idomMap =
+  let reachableSet = Map.keysSet idomMap
+      predsMap =
+        Map.fromListWith (++)
+          [ (edgeTo e, [edgeFrom e])
+          | e <- cfgEdges cfg
+          , Set.member (edgeFrom e) reachableSet
+          , Set.member (edgeTo e) reachableSet
+          ]
+      joinWalk acc b p
+        | p == cfgEntry cfg && Map.lookup b idomMap == Just p = acc
+        | otherwise =
+            case Map.lookup b idomMap of
+              Nothing -> acc
+              Just idomB ->
+                if p == idomB
+                  then acc
+                  else
+                    let acc' = Map.insertWith Set.union p (Set.singleton b) acc
+                    in case Map.lookup p idomMap of
+                         Just nextP | nextP /= p -> joinWalk acc' b nextP
+                         _                       -> acc'
+      stepBlock acc b =
+        let ps = Map.findWithDefault [] b predsMap
+        in if length ps >= 2
+             then foldl (\m p -> joinWalk m b p) acc ps
+             else acc
+  in foldl stepBlock Map.empty (Set.toList reachableSet)
+
+-- ---------------------------------------------------------------------------
+-- 3. CFG-Level Dominator / RPO & Branch Inversion Canonicalization
 -- ---------------------------------------------------------------------------
 
 -- | Canonicalize a 'ControlFlowGraph' by:
 --   1. Normalizing inverted branch terminators and edge conditions
 --   2. Pruning spurious post-terminator edges and unreachable basic blocks
 --   3. Contracting trivial empty jump-only trampoline blocks
---   4. Relabeling all reachable basic blocks in deterministic Reverse Post-Order (RPO)
+--   4. Relabeling all reachable basic blocks in deterministic dominator-guided RPO (0 .. k-1)
 canonicalizeCFGRPO :: ControlFlowGraph -> ControlFlowGraph
 canonicalizeCFGRPO =
     relabelRPO
@@ -365,14 +554,23 @@ contractTrampolineBlocks cfg =
                ]
          in pruneDeadBlocks (cfg { cfgBlocks = blocks', cfgEdges = edges' })
 
--- | Relabel all basic blocks and edges in deterministic Reverse Post-Order (RPO)
+-- | Relabel all basic blocks and edges in deterministic dominator-guided Reverse Post-Order (RPO)
 -- starting from 'cfgEntry' (assigned BlockId 0).
 relabelRPO :: ControlFlowGraph -> ControlFlowGraph
 relabelRPO cfg =
   let blockMap = Map.fromList [(bbId b, b) | b <- cfgBlocks cfg]
-      -- Order outgoing edges deterministically: CondTrue before CondFalse, then cases, then unconditional, then exceptions
+      idomMap = computeDominators cfg
+      domChildren =
+        Map.fromListWith Set.union
+          [ (p, Set.singleton b)
+          | (b, p) <- Map.toList idomMap
+          , b /= p
+          ]
+      -- Order outgoing edges deterministically: CondTrue before CondFalse, prioritizing dominator tree children
       outEdgesMap =
-        Map.map (sortBy (comparing edgeOrderKey)) $
+        Map.mapWithKey (\u es ->
+          let dKids = Map.findWithDefault Set.empty u domChildren
+          in sortBy (comparing (\e -> (edgeOrderKey e, not (Set.member (edgeTo e) dKids)))) es) $
           Map.fromListWith (++)
             [ (edgeFrom e, [e])
             | e <- cfgEdges cfg

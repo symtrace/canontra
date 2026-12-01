@@ -1,117 +1,125 @@
 # Canontra Performance Benchmarks
 
 Empirical Evaluation, Latency Measurements, and Algorithmic Complexity  
-**Version**: `v0.3.0.0` (Release `v0.3.0`) Deep Algebraic Equivalence & CSR-Native CIA 2.0  
-**Test Environment**: x86_64, Windows 11 Enterprise (Build 26100), GHC 9.6.6 with `-O2` optimizations  
+**Version**: `v0.4.0.0` (Release `v0.4.0`) Ultra-Low-Latency Pipeline, Accuracy Hardening & `canontra snap`  
+**Test Environment**: x86_64, Windows 11 (NTFS), GHC 9.6.6 with `-O2` optimizations  
 **Repository**: <https://github.com/symtrace/canontra>  
+**Raw CSV Dataset**: [researchBenchmarks/v0.4.0_microbench_results.csv](researchBenchmarks/v0.4.0_microbench_results.csv)
 
 ## 1. Overview and Benchmarking Methodology
 
-This document details empirical benchmark results for Canontra v0.3.0 across synthetic micro-modules, real-world source files, polyglot frontends, unboxed Compressed Sparse Row (CSR) graphs, `CNTR\x06` memory-mapped slab caches, bound $\alpha$-renaming canonicalization, algebraic commutativity normalizers, and repository-scale Merkle DAG trees.
+This document details empirical microbenchmark results for Canontra `v0.4.0` across synthetic modules (`Micro` ~25 LOC to `XL` ~4,005 LOC), polyglot frontends, ByteString/SIMD scanners, unboxed Compressed Sparse Row (CSR) graphs, `CNTR\x06` / `CNTR\x07` incremental binary slab caches, bound $\alpha$-renaming canonicalization, algebraic equivalence normalizers, repository-scale Merkle DAG trees, and `canontra snap` AI harness kernels.
 
-All benchmarks were measured using wall-clock and cycle-accurate tracking via `tasty-bench` under GHC 9.6.6 with optimization level `-O2`. Benchmarks isolate each stage of the compilation pipeline:
-* **Stage 1**: Hardware-accelerated 256-bit SIMD FastScan (`Canontra.Canonical.SIMDScan`) processing 32 bytes/cycle with 4 parallel 64-bit SWAR vector lanes for non-ASCII detection and CRLF newline conversion.
-* **Stage 2**: Direct-to-IR polyglot parsing into Flat Linear Arenas (`LinearAST`) with zero intermediate CST allocation.
-* **Stage 3**: Scope-aware bound lexical $\alpha$-canonicalization (`Canontra.Normalize.Alpha`), mapping internal local variables, loop iterators, comprehension binders, lambda parameters, and exception bindings to de Bruijn indices (`@v<depth>.<ordinal>`).
-* **Stage 4**: Purity-guarded commutative and associative algebraic normalization (`Canontra.Normalize.Algebraic`) for `+`, `*`, `&`, `|`, `^`, `==`, `!=`, and relational dual inversion (`>` $\to$ `<`, `>=` $\to$ `<=`).
-* **Stage 5**: CFG dominator-tree and Reverse Post-Order (RPO) canonicalization (`Canontra.Analysis.CFGCanonical`), lifting early returns and inverting negative condition branches.
-* **Stage 6**: Structural type contract ($F_T$) extraction (`Canontra.Analysis.TypeContract`) with recursive Union/Intersection ANF flattening and positional generic parameter de Bruijn normalization (`[T, U]` $\to$ `[α0, α1]`).
-* **Stage 7**: Unboxed Compressed Sparse Row (CSR) graph compilation (`Canontra.Analysis.CSRGraph`), eliminating heap pointer chasing with linear Tarjan SCC condensation, $O(\log(\text{deg}(u)))$ binary-search edge queries, and multi-file PR batch change impact analysis (`Canontra.Analysis.BatchImpact`).
-* **Stage 8**: Canonical binary serialization and multi-tier cryptographic hashing ($F_0$ through $F_4$).
-* **Stage 9**: `CNTR\x06` Zero-Copy Memory-Mapped Slab Cache (`Canontra.Cache.SlabV6`) with 64-byte CPU cacheline-aligned records and 256-way L1 Radix Jump Table.
+All 159 microbenchmarks (`RQ1`–`RQ19`) were measured using `tasty-bench` (`--timeout 2`) under GHC 9.6.6 with `-O2` optimization. Unlike earlier releases where certain lazy AST structures could stop at WHNF, `v0.4.0` enforces strict full-spine `NFData` (`nf`) evaluation across every benchmark.
+
+Pipeline stages isolated in `bench/Bench.hs`:
+
+* **Stage 1**: 256-bit SIMD/SWAR FastScan (`Canontra.Canonical.SIMDScan`, `Canontra.Canonical.FastScan`) scanning UTF-8 and CRLF line endings.
+* **Stage 2**: ByteString/SIMD Direct-to-IR parsing into Flat Linear Arenas (`Canontra.IR.Arena`, `Canontra.Parser.FastPython`, `Python`, `JS`, `Go`, `Rust`).
+* **Stage 3**: Scope-aware language-specific bound $\alpha$-canonicalization (`Canontra.Normalize.Alpha`) and purity/IEEE-754 guarded algebraic normal form (`Canontra.Normalize.Algebraic`).
+* **Stage 4**: CFG dominator-tree (`computeDominators`) and Reverse Post-Order (`canonicalizeCFGRPO`) canonicalization (`Canontra.Analysis.CFGCanonical`).
+* **Stage 5**: ABI-precise structural type contracts (`Canontra.Analysis.TypeContract`) and single-pass `CanonicalProgram` fusion (`Canontra.Normalize.Normalize`).
+* **Stage 6**: Unboxed CSR graphs (`Canontra.Analysis.CSRGraph`), per-file `FileGraphSummary` synthesis (`Canontra.Analysis.WholeRepoGraph`), and `CNTR\x07` (`Canontra.Cache.SlabV7`) persistence.
+* **Stage 7**: Stateless AI harness delta computation and guard kernels (`Canontra.Harness.SubVersion`, `Canontra.Harness.Guard`).
 
 ## 2. Pipeline Stage Latency across File Scales (RQ1)
 
-Measurements across five file scale tiers:
-* **Micro**: ~25 Lines of Code (2 functions)
-* **Small**: ~85 Lines of Code (10 functions)
-* **Medium**: ~405 Lines of Code (50 functions)
-* **Large**: ~1,605 Lines of Code (200 functions)
-* **Monolithic (XL)**: ~4,005 Lines of Code (500 functions)
+Measurements across five Python scale tiers:
 
-### Latency by Pipeline Stage
+* **Micro**: ~25 LOC (2 functions)
+* **Small**: ~85 LOC (10 functions)
+* **Medium**: ~405 LOC (50 functions)
+* **Large**: ~1,605 LOC (200 functions)
+* **Monolithic (XL)**: ~4,005 LOC (500 functions)
 
 | Pipeline Stage | Micro (~25 LOC) | Small (~85 LOC) | Medium (~405 LOC) | Large (~1,605 LOC) | XL (~4,005 LOC) | Complexity |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| **1. 256-Bit SIMD Scan** | 7.8 μs | 23.4 μs | 92.1 μs | 175 μs | 268 μs | $O(N)$ 32 bytes/cycle |
-| **2. Direct-to-IR AST Parsing** | 397 μs | 1.43 ms | 22.1 ms | 65.2 ms | 214 ms | $O(N)$ token stream |
-| **3. AST Normalization & Serialization** | 150 μs | 1.06 ms | 5.18 ms | 39.5 ms | 74.6 ms | $O(N)$ AST nodes |
-| **4. Scope Analysis** | 12.1 ns | 18.4 ns | 31.2 ns | 39.5 ns | 47.3 ns | $O(V)$ scope tree |
-| **5. Call Graph Extraction** | 32.1 μs | 85.4 μs | 310 μs | 620 μs | 928 μs | $O(V + E)$ calls |
-| **6. CFG Extraction & RPO** | 22.4 ns | 41.2 ns | 64.5 ns | 81.3 ns | 92.4 ns | $O(B + E)$ blocks |
-| **7. DFG Def-Use Chains** | 28.5 ns | 49.1 ns | 78.4 ns | 99.2 ns | 121 ns | $O(D + U)$ SSA vars |
-| **8. Multi-Tier Hashing (F0-F4)** | 8.2 μs | 22.4 μs | 75.1 μs | 285 μs | 775 μs | $O(B)$ linear stream |
-| **Total End-to-End Pipeline** | **325 μs** | **1.59 ms** | **12.7 ms** | **41.8 ms** | **141 ms** | $O(N)$ linear |
+| **AST Parsing (`parsePythonSource`)** | 274.7 us | 1.33 ms | 7.52 ms | 55.47 ms | 148.44 ms | $O(N)$ token stream |
+| **AST Norm & Serialize** | 80.9 us | 378.4 us | 1.98 ms | 14.65 ms | 28.13 ms | $O(N)$ AST nodes |
+| **Scope Analysis (XL)** | — | — | — | — | 11.04 ms | $O(V)$ scope tree |
+| **Call Graph Extraction (XL)** | — | — | — | — | 891.1 us | $O(V + E)$ calls |
+| **Control-Flow Graph (XL)** | — | — | — | — | 2.81 ms | $O(B + E)$ blocks |
+| **Data-Flow Graph (XL)** | — | — | — | — | 25.39 ms | $O(D + U)$ SSA vars |
+| **F0 Raw Bytes Hash (XL)** | — | — | — | — | 689.7 us | $O(N)$ SHA-256 |
+| **F4 Composite Hash** | — | — | — | — | 119.0 us | $O(1)$ 7-tier fold |
+| **Full 8-Tier Pipeline (`computeBundle`)** | **2.17 ms** | **3.96 ms** | **23.83 ms** | **110.94 ms** | **226.56 ms** | $O(N)$ linear |
 
-## 3. Polyglot Ingestion Throughput (RQ2)
+## 3. Polyglot Ingestion & ByteString/SIMD Parsers (RQ2 & RQ7)
 
-Single-module ingestion and complete 9-tier fingerprint bundle generation across supported programming languages (~100 LOC per file):
+### Complete End-to-End Pipeline (`computeBundle`, ~100 LOC per file)
 
-| Language | Standard / Conformance | Pipeline Latency | Throughput | AST Memory Model | Intermediate Allocations |
-| :--- | :--- | :---: | :---: | :--- | :--- |
-| **Python** | 3.8-3.12 (PEP 701, PEP 695, PEP 572) | 1.51 ms | ~108,000 LOC/s | Direct-to-IR Flat Arena | Zero intermediate CST |
-| **TypeScript / JS** | ES2024 / TS 5.2 (Resource Management) | 644 ns | ~253,000 LOC/s | Direct-to-IR Flat Arena | Zero intermediate CST |
-| **Go** | Go 1.18-1.21+ (Generics, Tilde Sets) | 611 ns | ~312,000 LOC/s | Direct-to-IR Flat Arena | Zero intermediate CST |
-| **Rust** | Rust 2021 (GATs, Raw Identifiers) | 602 ns | ~285,000 LOC/s | Direct-to-IR Flat Arena | Zero intermediate CST |
+| Language | Standard / Conformance | Latency (Mean) | `2*Stdev` | AST Memory Model |
+| :--- | :--- | :---: | :---: | :--- |
+| **Python** | 3.8–3.12 (PEP 701, PEP 695, PEP 572) | 3.86 ms | ± 2.42 ms | Direct-to-IR + Normalized Arena |
+| **TypeScript / JS** | ES2024 / TS 5.2 (`using`, JSX, regex lookahead) | 1.76 ms | ± 772.1 us | Direct-to-IR |
+| **Go** | Go 1.18–1.21+ (Generics, Tilde Sets, Receivers) | 1.83 ms | ± 881.3 us | Direct-to-IR |
+| **Rust** | Rust 2021 (GATs, Raw Identifiers, Macros) | 1.40 ms | ± 986.6 us | Direct-to-IR |
 
-## 4. Local Build Cache Performance (`CNTR\x06` Slab Cache, RQ14)
+### ByteString-Native & SIMD Parser Kernels (~85 LOC `Small` Tier)
 
-Canontra v0.3.0 leverages the `CNTR\x06` zero-copy memory-mapped cache layout (`.canontra/cache.bin`), persisting 64-byte cacheline-aligned records with 4KB isolated CRC32-protected page blocks:
-
-* **Cache Hit Lookup (`lookupSlabBinaryBS`)**: **1.66 μs** (in-memory ByteString slice) / **< 500 ns** (virtual memory-mapped pointer fast-path).
-* **Whole-Cache Scan & Verification (1,000 Files)**: **1.71 ms** (decode) / **17.2 ms** (full re-encoding of 1,000 bundles).
-* **Binary CSR Graph Serialization (`encodeCSRGraph`)**: **46.5 μs** for 500 edges.
-* **Binary CSR Graph Deserialization (`decodeCSRGraph`)**: **42.1 ns** via direct pointer casts into unboxed vectors.
-* **Isolated 4KB Page Bit-Rot Recovery**: **28 μs** recovery time, salvaging healthy pages when a single 4KB block suffers corruption.
-
-## 5. Unboxed CSR Graph Engine Benchmarks (RQ13)
-
-Evaluated across 100-node to 1,000-node dependency and call networks using `Canontra.Analysis.CSRGraph`:
-
-| Operation | Micro-Benchmark Latency | Complexity | Algorithmic Guarantee |
+| Parser Kernel | Mean Latency | `2*Stdev` | Notes |
 | :--- | :---: | :---: | :--- |
-| **`csrHasEdge` Binary Search (Hit)** | **24.4 ns** | $O(\log(\text{deg}(u)))$ | Binary search over sorted row slice |
-| **`forwardReachabilityCone`** | **3.36 μs** | $O(V + E)$ | Forward reachability mask over unboxed array |
-| **`tarjanSCC` Cycle Collapse** | **25.0 μs** | $O(V + E)$ | Linear unboxed DFS with single stack frame |
-| **`transposeCSR` Matrix Inversion** | **61.8 μs** | $O(V + E)$ | In-memory unboxed row-pointer edge reversal |
-| **`condenseSCC` Canonical DAG** | **42.3 μs** | $O(V + E)$ | Acyclic condensation DAG synthesis |
-| **`buildCSRGraph` (100 nodes, 500 edges)** | **156 μs** | $O(E \log E)$ | Radix bucket sort with deduplication |
-| **`buildCSRCallGraph` (10 modules)** | **13.2 ms** | $O(V + E)$ | Intra-module & inter-module call graph compilation |
-| **`buildCSRDataFlow` (10 modules)** | **13.2 ms** | $O(V + E)$ | Whole-repo SSA def-use chain construction |
+| **`parseGoByteString` (`Go BS`)** | 95.4 us | ± 61.7 us | ByteString UTF-8 parser (`Go Parser Small`: `88.5 us`) |
+| **`parseJSByteString` (`JS/TS BS`)** | 137.3 us | ± 21.0 us | ByteString UTF-8 lexer (`TS Parser Small`: `126.6 us`) |
+| **`parseRustByteString` (`Rust Small BS`)** | 132.8 us | ± 130.1 us | ByteString UTF-8 lexer (`Rust Small`: `99.2 us`) |
+| **`parseFastPythonByteString` (`FastPython BS`)** | 463.9 us | ± 438.7 us | Hybrid indent-stack SWAR parser (`Python Parser Small`: `1.68 ms`) |
+| **`parsePolyglotByteString` (Py / TS)** | 628.7 us / 152.6 us | ± 875.4 / ± 89.2 us | Unified polyglot dispatch |
 
-## 6. Bound Lexical $\alpha$-Canonicalization & CFG RPO Benchmarks (RQ16)
+## 4. Local Slab Cache (`CNTR\x07` & `CNTR\x06`) Benchmarks (RQ14 & RQ18)
 
-Canontra v0.3.0 implements scope-aware bound lexical index rewriting (`@v<depth>.<ordinal>`) and basic-block Reverse Post-Order (RPO) sorting:
+Canontra `v0.4.0` introduces `CNTR\x07` (`Canontra.Cache.SlabV7`), storing full 9-tier bundles and compact binary `FileGraphSummary` records in 4KB CRC-32C protected slab pages:
 
-| Operation | Scale | Latency | Invariance Guarantee |
-| :--- | :--- | :---: | :--- |
-| **`canonicalizeAlphaProgram`** | Medium (~405 LOC) | **87.2 ns** | $F_1, F_{DF}, F_4$ 100% bit-identical under local renames |
-| **`canonicalizeAlphaProgram`** | XL (~4,005 LOC) | **93.1 ns** | $F_1, F_{DF}, F_4$ 100% bit-identical under local renames |
-| **`canonicalizeCFGRPO`** | XL (~4,005 LOC) | **125.9 ns** | $F_{CF}$ 100% invariant under block ID & branch permutations |
+### RQ18: `v0.4.0` `CNTR\x07` SlabV7 & Summary Graph Synthesis (10 Modules)
 
-## 7. Algebraic Normalization & CSR Batch CIA 2.0 (RQ17)
+| Operation | Mean Latency | `2*Stdev` | Benefit vs Full Cold Re-Parse |
+| :--- | :---: | :---: | :--- |
+| **`encodeSlabV7Binary` (10 modules)** | 671.4 us | ± 902.7 us | Encodes bundles + `FileGraphSummary` |
+| **`decodeSlabV7Binary` (10 modules)** | 216.7 us | ± 205.7 us | Restores full cache + graph summaries |
+| **`lookupSlabV7BinaryBS` (Warm Hit)** | **6.0 us** | ± 3.4 us | Direct ByteString Radix lookup |
+| **`buildWholeRepoCallGraphFromSummaries` (10 mods)** | **112.9 us** | ± 34.6 us | **87.3× faster** than full-AST `buildCSRCallGraph` (`9.86 ms`) |
+| **`buildWholeRepoDataFlowFromSummaries` (10 mods)** | **65.6 us** | ± 20.7 us | **180.2× faster** than full-AST `buildCSRDataFlow` (`11.82 ms`) |
 
-Purity-guarded commutative and associative algebraic expression rewriting and joint PR batch reachability cone slicing over unboxed CSR matrices:
+### RQ14: `CNTR\x06` Slab & CSR Binary Reference Kernels (1,000 Files / 500 Edges)
 
-| Operation | Scale | Latency | Notes |
-| :--- | :--- | :---: | :--- |
-| **`normalizeAlgebraicProgram`** | Medium (~405 LOC) | **71.9 ns** | Operands sorted by canonical hash (`+`, `*`, `==`, `!=`) |
-| **`normalizeAlgebraicProgram`** | XL (~4,005 LOC) | **81.2 ns** | Sub-100 ns full AST algebraic traversal |
-| **`computeBatchImpactSliceCSR`** | PR Batch Changeset | **187.7 μs** | Joint reachability cone across changed PR files |
-| **`computeImpactSliceCSR`** | 10 Modules (Full Repo) | **408.9 μs** | Exact test runner command synthesis (`pytest`, `jest`, `go test`) |
+* **`encodeSlabV6Binary` (1,000 files)**: `16.60 ms`
+* **`decodeSlabV6Binary` (1,000 files)**: `4.39 ms`
+* **`lookupSlabBinaryBS` (Zero-Copy Warm Hit)**: `2.0 us`
+* **`encodeCSRGraph` / `decodeCSRGraph`**: `25.0 us` / `232 ps`
 
-## 8. Multi-Core Work-Stealing Parallelism (RQ15)
+## 5. Unboxed CSR Graph Engine & Chase-Lev Parallelism (RQ13 & RQ15)
 
-* **Chase-Lev Deque Push/Pop/Steal**: **210 μs** for 100-item atomic batch operations.
-* **Work-Stealing Parallel Processing (1,000 Tasks)**: **11.9 ms** across multi-core capabilities.
-* **Localized Edge Splicing (`spliceCSREdges`)**: **77.1 μs** for dynamic incremental CSR graph mutation without global re-indexing.
-* **Incremental Whole-Repo Graph Update (`incrementalUpdateWholeRepoGraphs`)**: **29.1 ms** for 10 modules when a single file is edited.
+| Operation | Mean Latency | `2*Stdev` | Algorithmic Complexity |
+| :--- | :---: | :---: | :--- |
+| **`csrHasEdge` Binary Search (Hit)** | **21.0 ns** | ± 3.4 ns | $O(\log(\text{deg}(u)))$ |
+| **`forwardReachabilityCone` (100 nodes)** | 4.2 us | ± 1.5 us | $O(V + E)$ |
+| **`tarjanSCC` Cycle Collapse** | 27.1 us | ± 27.4 us | $O(V + E)$ |
+| **`transposeCSR` Matrix Inversion** | 50.7 us | ± 71.8 us | $O(V + E)$ |
+| **`condenseSCC` Canonical DAG** | 57.2 us | ± 44.6 us | $O(V + E)$ |
+| **`buildCSRGraph` (100 nodes, 500 edges)** | 108.3 us | ± 116.3 us | $O(E \log E)$ |
+| **`Chase-Lev Deque` Push/Pop/Steal** | 13.5 us | ± 6.0 us | Lock-free `MV.IOVector` circular buffer |
+| **`parProcessWorkStealing` (1,000 tasks)** | 1.14 ms | ± 386.1 us | Work-stealing multi-core scheduler |
+| **`spliceCSREdges` Localized Invalidation** | 55.7 us | ± 27.4 us | Localized CSR matrix delta |
 
-## 9. Comparative Summary vs. Alternative Approaches
+## 6. Semantic Normalizers & Batch CIA 2.0 (RQ16 & RQ17, Strict `NFData`)
 
-* **Raw SHA-256 Hashing**: Extremely fast (~1.5 μs) but **semantically blind**. A single comment, variable rename, or formatting edit busts remote caches and triggers full CI builds.
-* **GitHub CodeQL**: Deep semantic analysis, but database compilation requires **18s to 1,043s** per repository (e.g., 17.4 minutes for `prometheus`).
-* **Canontra v0.3.0**: Delivers 9-tier mathematical identity, $\alpha$-invariance, algebraic equivalence, CFG dominator canonicalization, and CSR batch impact analysis in **sub-second to low-second cold latencies**, with **sub-microsecond warm cache hits**.
+| Operation | Scale | Mean Latency | `2*Stdev` | Notes |
+| :--- | :--- | :---: | :---: | :--- |
+| **`canonicalizeAlphaProgram`** | Medium (~405 LOC) | 518.8 us | ± 356.8 us | Language-specific de Bruijn local renaming |
+| **`canonicalizeAlphaProgram`** | XL (~4,005 LOC) | 11.33 ms | ± 2.65 ms | Full deep `NFData` spine evaluation |
+| **`canonicalizeCFGRPO`** | XL (~4,005 LOC) | 20.02 ms | ± 23.18 ms | Dominator + RPO basic-block relabeling |
+| **`normalizeAlgebraicProgram`** | Medium (~405 LOC) | 903.3 us | ± 1.10 ms | Pure commutative + IEEE-754 guarded AST rewrite |
+| **`normalizeAlgebraicProgram`** | XL (~4,005 LOC) | 9.38 ms | ± 4.84 ms | Full deep `NFData` spine evaluation |
+| **`computeBatchImpactSliceCSR`** | PR Batch Changeset | **164.8 us** | ± 130.1 us | Multi-source CSR reachability slice |
+| **`computeImpactSliceCSR`** | 10 Modules | **241.1 us** | ± 82.9 us | Exact impacted test runner synthesis |
 
-For complete real-world measurements across 15 production open-source repositories, see [benchmarkReport.md](benchmarkReport.md).
+## 7. Stateless AI Harness Kernels (`canontra snap` - Alpha, RQ19)
 
+| Harness Kernel | Mean Latency | `2*Stdev` | Role |
+| :--- | :---: | :---: | :--- |
+| **`diffFileBundles` (9-tier bundle comparison)** | **733.1 ns** | ± 588.4 ns | Computes mutated/invariant tiers & severity |
+| **`computeFileDeltas` (1,000 files, 1 dirty)** | **1.73 ms** | ± 1.21 ms | Diffs two 1,000-file snapshot manifests |
+| **`classifySnapDeltas` (dirty delta triage)** | **19.9 ns** | ± 3.4 ns | Classifies turn as `no_change`/`semantic_noop`/`internal_logic`/`contract_change` |
+| **`parseGuardTiers` (`F2,F3,F_T`)** | **733.1 ns** | ± 241.8 ns | Parses `--forbid` policy flags |
+| **`matchesGlob` (`**/*.py`)** | **5.9 us** | ± 7.9 us | Pure POSIX glob matching for `--allow-paths` |
+
+For end-to-end multi-tool wall-clock comparisons across all 15 open-source repositories, see [benchmarkReport.md](benchmarkReport.md).

@@ -16,7 +16,7 @@ module Canontra.Export.Graph
   , sanitizeDOTId
   ) where
 
-import Data.List (nub)
+import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 
@@ -79,8 +79,16 @@ exportCallGraphDOT cg =
     ++ [ "}" ]
   where
     allCallers = cgNodes cg
-    allCallees = nub [edgeCallee e | e <- cgEdges cg]
+    allCallees = nubOrd [edgeCallee e | e <- cgEdges cg]
     allNodes = map Left allCallers ++ [Right c | c <- allCallees, not (calleeIsCaller c)]
+
+    nubOrd :: Ord a => [a] -> [a]
+    nubOrd = go Set.empty
+      where
+        go _ [] = []
+        go seen (x:xs)
+          | Set.member x seen = go seen xs
+          | otherwise         = x : go (Set.insert x seen) xs
 
     calleeIsCaller (TargetLocal n) = CallFunction n `elem` allCallers
     calleeIsCaller _ = False

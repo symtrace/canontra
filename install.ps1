@@ -1,6 +1,6 @@
 <#
 ================================================================================
-  Canontra v0.1.0 Production Direct Installer (Windows PowerShell)
+  Canontra v0.4.0 Production Direct Installer (Windows PowerShell)
   Deterministic, Multi-Tier Polyglot Program Identity & Semantic Graph Engine
   https://github.com/symtrace/canontra
 ================================================================================
@@ -21,7 +21,7 @@ param (
     ),
 
     [Alias("v")]
-    [string]$Version = "v0.1.0",
+    [string]$Version = "v0.4.0",
 
     [Alias("b")]
     [switch]$ForceBuild,

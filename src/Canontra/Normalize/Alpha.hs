@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -18,9 +19,12 @@ to canonical de Bruijn lexical indices (@v<depth>.<ordinal>) while preserving:
 module Canontra.Normalize.Alpha
   ( AlphaEnv (..)
   , emptyAlphaEnv
+  , emptyAlphaEnvForLang
   , canonicalizeAlphaProgram
   , canonicalizeAlphaModule
+  , canonicalizeAlphaModuleForLang
   , canonicalizeFunctionLocals
+  , canonicalizeFunctionLocalsForLang
   , canonicalizeStmtAlpha
   , canonicalizeExprAlpha
   , isCanonicalBoundId
@@ -64,27 +68,37 @@ import Canontra.IR.Program
 
 -- | Lexical scoping environment for de Bruijn alpha-canonicalization.
 data AlphaEnv = AlphaEnv
-  { aeDepth     :: !Int
+  { aeDepth         :: !Int
   -- ^ Current lexical nesting depth (0 = module, 1 = function body, >=2 = nested blocks).
-  , aeOrd       :: !Int
+  , aeOrd           :: !Int
   -- ^ Monotonic binder ordinal within the current lexical depth.
-  , aeBindings  :: !(Map Text Text)
+  , aeBindings      :: !(Map Text Text)
   -- ^ Active mapping from source variable name to canonical @v<depth>.<ord>.
-  , aeGlobals   :: !(Set Text)
+  , aeBindingDepths :: !(Map Text Int)
+  -- ^ Depth at which each active source variable was bound (for block-scoped shadowing).
+  , aeGlobals       :: !(Set Text)
   -- ^ Protected global, imported, parameter, and receiver symbols (never renamed).
-  , aeDepthOrds :: !(Map Int Int)
+  , aeDepthOrds     :: !(Map Int Int)
   -- ^ Per-depth monotonic ordinal watermark within a function to prevent cross-block collisions.
+  , aeLanguage      :: !Text
+  -- ^ Source language identifier enabling language-accurate scoping (Rust/Go/JS/Python).
   }
   deriving stock (Eq, Show)
 
 -- | Construct an initial 'AlphaEnv' with the given protected global symbol set.
 emptyAlphaEnv :: Set Text -> AlphaEnv
-emptyAlphaEnv globals = AlphaEnv
-  { aeDepth     = 1
-  , aeOrd       = 0
-  , aeBindings  = Map.empty
-  , aeGlobals   = Set.union builtinProtected globals
-  , aeDepthOrds = Map.empty
+emptyAlphaEnv = emptyAlphaEnvForLang ""
+
+-- | Construct a language-aware initial 'AlphaEnv'.
+emptyAlphaEnvForLang :: Text -> Set Text -> AlphaEnv
+emptyAlphaEnvForLang lang globals = AlphaEnv
+  { aeDepth         = 1
+  , aeOrd           = 0
+  , aeBindings      = Map.empty
+  , aeBindingDepths = Map.empty
+  , aeGlobals       = Set.union builtinProtected globals
+  , aeDepthOrds     = Map.empty
+  , aeLanguage      = T.toLower lang
   }
 
 builtinProtected :: Set Text
@@ -108,15 +122,19 @@ isCanonicalBoundId ident =
 -- | Apply scope-aware bound lexical alpha-canonicalization across an entire 'Program'.
 canonicalizeAlphaProgram :: Program -> Program
 canonicalizeAlphaProgram (Program modules lang) =
-  Program (map canonicalizeAlphaModule modules) lang
+  Program (map (canonicalizeAlphaModuleForLang lang) modules) lang
 
 -- | Apply scope-aware bound lexical alpha-canonicalization across a 'Module'.
 -- Top-level module statements and module-level exported symbols are preserved;
 -- bound local variables inside function and method bodies are canonicalized.
 canonicalizeAlphaModule :: Module -> Module
-canonicalizeAlphaModule (Module name imps decls stmts) =
+canonicalizeAlphaModule = canonicalizeAlphaModuleForLang ""
+
+-- | Language-aware 'canonicalizeAlphaModule'.
+canonicalizeAlphaModuleForLang :: Text -> Module -> Module
+canonicalizeAlphaModuleForLang lang (Module name imps decls stmts) =
   let modGlobals = collectModuleGlobals imps decls stmts
-      decls' = map (canonicalizeDeclAlpha modGlobals) decls
+      decls' = map (canonicalizeDeclAlpha lang modGlobals) decls
   in Module name imps decls' stmts
 
 collectModuleGlobals :: [ImportDecl] -> [Declaration] -> [Stmt] -> Set Text
@@ -170,40 +188,44 @@ extractTopStmtSymbols = \case
   StmtAnnAssign target _ _ -> extractTargetNames target
   _                        -> []
 
-canonicalizeDeclAlpha :: Set Text -> Declaration -> Declaration
-canonicalizeDeclAlpha modGlobals = \case
+canonicalizeDeclAlpha :: Text -> Set Text -> Declaration -> Declaration
+canonicalizeDeclAlpha lang modGlobals = \case
   DeclFunction fn ->
-    DeclFunction (canonicalizeFunctionLocals modGlobals fn)
+    DeclFunction (canonicalizeFunctionLocalsForLang lang modGlobals fn)
   DeclClass cls ->
     let clsGlobals = Set.insert (clsName cls) modGlobals
     in DeclClass cls
-         { clsMethods = map (canonicalizeFunctionLocals clsGlobals) (clsMethods cls)
+         { clsMethods = map (canonicalizeFunctionLocalsForLang lang clsGlobals) (clsMethods cls)
          }
   DeclStruct st ->
     let stGlobals = Set.insert (stName st) modGlobals
     in DeclStruct st
-         { stMethods = map (canonicalizeFunctionLocals stGlobals) (stMethods st)
+         { stMethods = map (canonicalizeFunctionLocalsForLang lang stGlobals) (stMethods st)
          }
   DeclTrait tr ->
     let trGlobals = Set.insert (trName tr) modGlobals
     in DeclTrait tr
-         { trMethods = map (canonicalizeFunctionLocals trGlobals) (trMethods tr)
+         { trMethods = map (canonicalizeFunctionLocalsForLang lang trGlobals) (trMethods tr)
          }
   DeclImpl imp ->
     let impGlobals = Set.insert (impTarget imp) modGlobals
     in DeclImpl imp
-         { impMethods = map (canonicalizeFunctionLocals impGlobals) (impMethods imp)
+         { impMethods = map (canonicalizeFunctionLocalsForLang lang impGlobals) (impMethods imp)
          }
   DeclReceiver rc fn ->
     let rcGlobals = Set.fromList (filter (not . T.null) [rcVarName rc, rcTypeName rc])
                     `Set.union` modGlobals
-    in DeclReceiver rc (canonicalizeFunctionLocals rcGlobals fn)
+    in DeclReceiver rc (canonicalizeFunctionLocalsForLang lang rcGlobals fn)
   other -> other
 
 -- | Canonicalize all bound local variables inside a 'Function' declaration
 -- while preserving its public signature (function name and parameter names).
 canonicalizeFunctionLocals :: Set Text -> Function -> Function
-canonicalizeFunctionLocals outerGlobals fn =
+canonicalizeFunctionLocals = canonicalizeFunctionLocalsForLang ""
+
+-- | Language-aware local alpha-canonicalization inside a 'Function'.
+canonicalizeFunctionLocalsForLang :: Text -> Set Text -> Function -> Function
+canonicalizeFunctionLocalsForLang lang outerGlobals fn =
   let paramNames = concatMap extractParamNames (fnParams fn)
       explicitGlobals = collectExplicitGlobals (fnBody fn)
       fnGlobals = Set.unions
@@ -212,7 +234,7 @@ canonicalizeFunctionLocals outerGlobals fn =
         , Set.fromList paramNames
         , explicitGlobals
         ]
-      env0 = emptyAlphaEnv fnGlobals
+      env0 = emptyAlphaEnvForLang lang fnGlobals
       (body', _) = canonicalizeStmts env0 (fnBody fn)
   in fn { fnBody = body' }
 
@@ -270,6 +292,35 @@ restoreDepth d env =
   let o = Map.findWithDefault 0 d (aeDepthOrds env)
   in env { aeDepth = d, aeOrd = o }
 
+isBlockScopedLanguage :: AlphaEnv -> Bool
+isBlockScopedLanguage env =
+  let lang = aeLanguage env
+  in lang == "rust" || lang == "go" || lang == "javascript" || lang == "typescript"
+
+type SavedScopeState = (Map Text Text, Map Text Int)
+
+captureBlockScope :: AlphaEnv -> SavedScopeState
+captureBlockScope env = (aeBindings env, aeBindingDepths env)
+
+-- | Restore lexical bindings when exiting a block in block-scoped languages,
+-- while preserving function-hoisted bindings (e.g. JS @var@ at depth 1) and
+-- monotonic depth ordinals ('aeDepthOrds') to prevent cross-block ID collisions.
+restoreBlockScope :: Int -> SavedScopeState -> AlphaEnv -> AlphaEnv
+restoreBlockScope savedDepth (savedBindings, savedBDepths) env
+  | not (isBlockScopedLanguage env) = restoreDepth savedDepth env
+  | aeLanguage env == "javascript" || aeLanguage env == "typescript" =
+      let hoistedBindings = Map.filterWithKey (\k _ -> Map.lookup k (aeBindingDepths env) == Just 1) (aeBindings env)
+          hoistedDepths   = Map.filter (== 1) (aeBindingDepths env)
+      in restoreDepth savedDepth env
+           { aeBindings      = Map.union hoistedBindings savedBindings
+           , aeBindingDepths = Map.union hoistedDepths savedBDepths
+           }
+  | otherwise =
+      restoreDepth savedDepth env
+        { aeBindings      = savedBindings
+        , aeBindingDepths = savedBDepths
+        }
+
 -- | Bind a local variable in the current scope if not already bound or protected.
 bindLocal :: Text -> AlphaEnv -> (Text, AlphaEnv)
 bindLocal ident env
@@ -278,11 +329,20 @@ bindLocal ident env
   | otherwise = allocateFresh ident env
 
 -- | Force-allocate a fresh binder at the current lexical depth (used for loop
--- targets, comprehension induction variables, lambda parameters, and exception aliases)
--- unless the identifier is protected in 'aeGlobals'.
+-- targets, comprehension induction variables, lambda parameters, exception aliases,
+-- and Rust sequential @let@ shadowing) unless the identifier is protected in 'aeGlobals'.
 bindFreshLocal :: Text -> AlphaEnv -> (Text, AlphaEnv)
 bindFreshLocal ident env
   | T.null ident || Set.member ident (aeGlobals env) = (ident, env)
+  | otherwise = allocateFresh ident env
+
+-- | Bind in the current lexical frame: reuses an existing binding ONLY if it was bound
+-- at the exact current depth ('aeDepth'); if bound in an enclosing block, shadows it cleanly.
+bindInCurrentFrame :: Text -> AlphaEnv -> (Text, AlphaEnv)
+bindInCurrentFrame ident env
+  | T.null ident || Set.member ident (aeGlobals env) = (ident, env)
+  | Map.lookup ident (aeBindingDepths env) == Just (aeDepth env)
+  , Just existing <- Map.lookup ident (aeBindings env) = (existing, env)
   | otherwise = allocateFresh ident env
 
 allocateFresh :: Text -> AlphaEnv -> (Text, AlphaEnv)
@@ -292,9 +352,10 @@ allocateFresh ident env =
       canon = "@v" <> T.pack (show d) <> "." <> T.pack (show o)
       nextOrd = o + 1
       env' = env
-        { aeOrd       = nextOrd
-        , aeBindings  = Map.insert ident canon (aeBindings env)
-        , aeDepthOrds = Map.insert d nextOrd (aeDepthOrds env)
+        { aeOrd           = nextOrd
+        , aeBindings      = Map.insert ident canon (aeBindings env)
+        , aeBindingDepths = Map.insert ident d (aeBindingDepths env)
+        , aeDepthOrds     = Map.insert d nextOrd (aeDepthOrds env)
         }
   in (canon, env')
 
@@ -313,22 +374,19 @@ extractTargetNames = \case
   ExprWalrus v _  -> [v]
   _               -> []
 
-bindTargetExpr :: Bool -> AlphaEnv -> Expr -> (Expr, AlphaEnv)
-bindTargetExpr forceFresh env = \case
+bindTargetExprWith :: (Text -> AlphaEnv -> (Text, AlphaEnv)) -> AlphaEnv -> Expr -> (Expr, AlphaEnv)
+bindTargetExprWith binderFn env = \case
   ExprId name ->
-    let (name', env') =
-          if forceFresh
-            then bindFreshLocal name env
-            else bindLocal name env
+    let (name', env') = binderFn name env
     in (ExprId name', env')
   ExprTuple es ->
-    let (es', env') = mapAccumAlpha (bindTargetExpr forceFresh) env es
+    let (es', env') = mapAccumAlpha (bindTargetExprWith binderFn) env es
     in (ExprTuple es', env')
   ExprList es ->
-    let (es', env') = mapAccumAlpha (bindTargetExpr forceFresh) env es
+    let (es', env') = mapAccumAlpha (bindTargetExprWith binderFn) env es
     in (ExprList es', env')
   ExprStarred e ->
-    let (e', env') = bindTargetExpr forceFresh env e
+    let (e', env') = bindTargetExprWith binderFn env e
     in (ExprStarred e', env')
   ExprAttr obj attr ->
     let (obj', env') = canonicalizeExprWithEnv env obj
@@ -340,6 +398,10 @@ bindTargetExpr forceFresh env = \case
   other ->
     canonicalizeExprWithEnv env other
 
+bindTargetExpr :: Bool -> AlphaEnv -> Expr -> (Expr, AlphaEnv)
+bindTargetExpr forceFresh =
+  bindTargetExprWith (\name env -> if forceFresh then bindFreshLocal name env else bindLocal name env)
+
 mapAccumAlpha :: (AlphaEnv -> a -> (b, AlphaEnv)) -> AlphaEnv -> [a] -> ([b], AlphaEnv)
 mapAccumAlpha _ env [] = ([], env)
 mapAccumAlpha f env (x:xs) =
@@ -347,14 +409,13 @@ mapAccumAlpha f env (x:xs) =
       (ys, env2) = mapAccumAlpha f env1 xs
   in (y : ys, env2)
 
--- ---------------------------------------------------------------------------
--- Statement Alpha-Canonicalization
--- ---------------------------------------------------------------------------
-
--- | Canonicalize a single 'Stmt' under the given 'AlphaEnv'.
+-- | Statement-level alpha-canonicalization respecting language scoping rules.
+-- Supports Rust @let@ sequential shadowing, Go @:=@ frame-local binding,
+-- JS/TS @var@ hoisting vs @let@/@const@ block scope, and Python LEGB.
 canonicalizeStmtAlpha :: AlphaEnv -> Stmt -> (Stmt, AlphaEnv)
 canonicalizeStmtAlpha env stmt =
   let d0 = aeDepth env
+      saved = captureBlockScope env
   in case stmt of
     StmtAssign targets val ->
       let (val', env1) = canonicalizeExprWithEnv env val
@@ -368,7 +429,24 @@ canonicalizeStmtAlpha env stmt =
 
     StmtAnnAssign target ann mVal ->
       let (mVal', env1) = canonicalizeMaybeExpr env mVal
-          (target', env2) = bindTargetExpr False env1 target
+          lang = aeLanguage env1
+          (target', env2) = case (lang, ann) of
+            ("rust", ExprId "let") ->
+              -- Rust sequential let-shadowing: evaluate RHS under prior bindings, then allocate fresh slot
+              bindTargetExprWith bindFreshLocal env1 target
+            ("go", ExprId ":=") ->
+              -- Go short var decl: reuse if in current frame, fresh if shadowing outer scope
+              bindTargetExprWith bindInCurrentFrame env1 target
+            (js, ExprId "var") | js == "javascript" || js == "typescript" ->
+              -- JS var hoists to enclosing function scope (depth 1)
+              let !dSaved = aeDepth env1
+                  !envFn = restoreDepth 1 env1
+                  !(t', envFn') = bindTargetExprWith bindInCurrentFrame envFn target
+              in (t', restoreDepth dSaved envFn')
+            (js, ExprId declKw) | (js == "javascript" || js == "typescript") && (declKw == "let" || declKw == "const") ->
+              bindTargetExprWith bindInCurrentFrame env1 target
+            _ ->
+              bindTargetExpr False env1 target
       in (StmtAnnAssign target' ann mVal', env2)
 
     StmtReturn mExpr ->
@@ -381,50 +459,58 @@ canonicalizeStmtAlpha env stmt =
 
     StmtIf cond thenB elseB ->
       let (cond', env1) = canonicalizeExprWithEnv env cond
+          !savedAfterCond = captureBlockScope env1
           (thenB', env2) = canonicalizeStmts (enterDepth env1) thenB
-          (elseB', env3) = canonicalizeStmts env2 elseB
-      in (StmtIf cond' thenB' elseB', restoreDepth d0 env3)
+          !envForElse = restoreBlockScope (d0 + 1) savedAfterCond env2
+          (elseB', env3) = canonicalizeStmts envForElse elseB
+      in (StmtIf cond' thenB' elseB', restoreBlockScope d0 savedAfterCond env3)
 
     StmtWhile cond body elseB ->
       let (cond', env1) = canonicalizeExprWithEnv env cond
+          !savedAfterCond = captureBlockScope env1
           (body', env2) = canonicalizeStmts (enterDepth env1) body
-          (elseB', env3) = canonicalizeStmts env2 elseB
-      in (StmtWhile cond' body' elseB', restoreDepth d0 env3)
+          !envForElse = restoreBlockScope (d0 + 1) savedAfterCond env2
+          (elseB', env3) = canonicalizeStmts envForElse elseB
+      in (StmtWhile cond' body' elseB', restoreBlockScope d0 savedAfterCond env3)
 
     StmtFor target iter body elseB ->
       let (iter', env1) = canonicalizeExprWithEnv env iter
+          !savedBeforeLoop = captureBlockScope env1
           envLoop0 = enterDepth env1
           (target', envLoop1) = bindTargetExpr True envLoop0 target
           (body', envLoop2) = canonicalizeStmts envLoop1 body
-          (elseB', envLoop3) = canonicalizeStmts envLoop2 elseB
-      in (StmtFor target' iter' body' elseB', restoreDepth d0 envLoop3)
+          !envForElse = restoreBlockScope (d0 + 1) savedBeforeLoop envLoop2
+          (elseB', envLoop3) = canonicalizeStmts envForElse elseB
+      in (StmtFor target' iter' body' elseB', restoreBlockScope d0 savedBeforeLoop envLoop3)
 
     StmtAsyncFor target iter body elseB ->
       let (iter', env1) = canonicalizeExprWithEnv env iter
+          !savedBeforeLoop = captureBlockScope env1
           envLoop0 = enterDepth env1
           (target', envLoop1) = bindTargetExpr True envLoop0 target
           (body', envLoop2) = canonicalizeStmts envLoop1 body
-          (elseB', envLoop3) = canonicalizeStmts envLoop2 elseB
-      in (StmtAsyncFor target' iter' body' elseB', restoreDepth d0 envLoop3)
+          !envForElse = restoreBlockScope (d0 + 1) savedBeforeLoop envLoop2
+          (elseB', envLoop3) = canonicalizeStmts envForElse elseB
+      in (StmtAsyncFor target' iter' body' elseB', restoreBlockScope d0 savedBeforeLoop envLoop3)
 
     StmtWith items body ->
       let envW0 = enterDepth env
           (items', envW1) = mapAccumAlpha canonicalizeWithItem envW0 items
           (body', envW2) = canonicalizeStmts envW1 body
-      in (StmtWith items' body', restoreDepth d0 envW2)
+      in (StmtWith items' body', restoreBlockScope d0 saved envW2)
 
     StmtAsyncWith items body ->
       let envW0 = enterDepth env
           (items', envW1) = mapAccumAlpha canonicalizeWithItem envW0 items
           (body', envW2) = canonicalizeStmts envW1 body
-      in (StmtAsyncWith items' body', restoreDepth d0 envW2)
+      in (StmtAsyncWith items' body', restoreBlockScope d0 saved envW2)
 
     StmtTry tryB handlers elseB finB ->
       let (tryB', env1) = canonicalizeStmts (enterDepth env) tryB
           (handlers', env2) = mapAccumAlpha canonicalizeHandler env1 handlers
           (elseB', env3) = canonicalizeStmts env2 elseB
           (finB', env4) = canonicalizeStmts env3 finB
-      in (StmtTry tryB' handlers' elseB' finB', restoreDepth d0 env4)
+      in (StmtTry tryB' handlers' elseB' finB', restoreBlockScope d0 saved env4)
 
     StmtRaise mExc mCause ->
       let (mExc', env1) = canonicalizeMaybeExpr env mExc
@@ -442,19 +528,21 @@ canonicalizeStmtAlpha env stmt =
 
     StmtMatch subject cases ->
       let (subject', env1) = canonicalizeExprWithEnv env subject
+          !savedBeforeMatch = captureBlockScope env1
           (cases', env2) = mapAccumAlpha canonicalizeMatchCase (enterDepth env1) cases
-      in (StmtMatch subject' cases', restoreDepth d0 env2)
+      in (StmtMatch subject' cases', restoreBlockScope d0 savedBeforeMatch env2)
 
     StmtSwitch subject cases defStmts ->
       let (subject', env1) = canonicalizeExprWithEnv env subject
+          !savedBeforeSwitch = captureBlockScope env1
           envS0 = enterDepth env1
           (cases', envS1) = mapAccumAlpha canonicalizeSwitchCase envS0 cases
           (defStmts', envS2) = canonicalizeStmts envS1 defStmts
-      in (StmtSwitch subject' cases' defStmts', restoreDepth d0 envS2)
+      in (StmtSwitch subject' cases' defStmts', restoreBlockScope d0 savedBeforeSwitch envS2)
 
     StmtSelect clauses ->
       let (clauses', env1) = mapAccumAlpha canonicalizeSelectClause (enterDepth env) clauses
-      in (StmtSelect clauses', restoreDepth d0 env1)
+      in (StmtSelect clauses', restoreBlockScope d0 saved env1)
 
     StmtChanSend ch val ->
       let (ch', env1) = canonicalizeExprWithEnv env ch
@@ -471,7 +559,7 @@ canonicalizeStmtAlpha env stmt =
 
     StmtLoop body ->
       let (body', env1) = canonicalizeStmts (enterDepth env) body
-      in (StmtLoop body', restoreDepth d0 env1)
+      in (StmtLoop body', restoreBlockScope d0 saved env1)
 
     other -> (other, env)
 

@@ -1,15 +1,17 @@
 cabal-version:      3.0
 name:               canontra
-version:            0.3.0.0
+version:            0.4.0.0
 synopsis:           Deterministic polyglot program identity & semantic graph engine
 description:
     @canontra@ is a deterministic polyglot program identity and semantic graph engine
     written in pure Haskell. It computes multi-tier cryptographic fingerprints and
     semantic graphs (AST, Call Graph, CFG, DFG, and Merkle DAGs) across Python,
-    JavaScript, TypeScript, Go, and Rust. Featuring scope-aware bound lexical alpha-normalization,
-    commutative and associative algebraic equivalence, CFG dominator-tree canonicalization,
-    deepened structural type contracts, and CSR-native multi-file PR batch change impact analysis,
-    Canontra eliminates cache busts caused by formatting, comments, and non-semantic code refactorings.
+    JavaScript, TypeScript, Go, and Rust. Featuring CNTR\x07 incremental slab caching,
+    ByteString/SIMD polyglot lexers, scope-aware bound lexical alpha-normalization,
+    commutative and associative algebraic equivalence, Lengauer-Tarjan CFG dominator
+    canonicalization, ABI-precise structural type contracts (F_T), CSR-native multi-file
+    change impact analysis, and stateless AI harness semantic sub-versioning (@canontra snap@),
+    Canontra eliminates cache busts caused by formatting, comments, and non-semantic edits.
 category:           Development, Static Analysis, Code Quality
 author:             Jash Thakkar
 maintainer:         Jash Thakkar
@@ -23,6 +25,7 @@ extra-doc-files:
     README.md
     CHANGELOG.md
     CONTRIBUTING.md
+    HARNESS.md
     technicalSpecs.md
     BENCHMARKS.md
     SECURITY.md
@@ -109,6 +112,7 @@ library
         Canontra.Cache.MerkleCache
         Canontra.Cache.PagedCache
         Canontra.Cache.SlabV6
+        Canontra.Cache.SlabV7
         Canontra.Fingerprint.Source
         Canontra.Fingerprint.Structural
         Canontra.Fingerprint.Declaration
@@ -130,6 +134,9 @@ library
         Canontra.Verification.Metamorphic
         Canontra.Comparison.Compare
         Canontra.Comparison.Diff
+        Canontra.Harness.Store
+        Canontra.Harness.SubVersion
+        Canontra.Harness.Guard
         Canontra.Security.Path
         Canontra.Export.SARIF
         Canontra.Export.Graph
@@ -232,6 +239,7 @@ benchmark canontra-bench
         base,
         canontra,
         bytestring,
+        containers,
         text,
         vector,
         deepseq,

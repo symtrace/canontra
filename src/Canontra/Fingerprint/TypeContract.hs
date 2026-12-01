@@ -22,6 +22,7 @@ import qualified Data.Text.Encoding as TE
 import Canontra.Analysis.TypeContract
   ( InterfaceContract (..)
   , MethodContract (..)
+  , Mutability (..)
   , StructuralType (..)
   , extractTypeContracts
   )
@@ -86,3 +87,11 @@ serializeTypeContracts rawContracts =
         in BB.word8 0x08 <> BB.word32BE (fromIntegral (BS.length b)) <> BB.byteString b <> BB.word32BE (fromIntegral (length args)) <> foldMap serializeType args
       TypeRecVar d ->
         BB.word8 0x09 <> BB.word32BE (fromIntegral d)
+      TypeRef Immut inner ->
+        BB.word8 0x0A <> BB.word8 0x00 <> serializeType inner
+      TypeRef Mut inner ->
+        BB.word8 0x0A <> BB.word8 0x01 <> serializeType inner
+      TypePtr inner ->
+        BB.word8 0x0B <> serializeType inner
+      TypeTuple elems ->
+        BB.word8 0x0C <> BB.word32BE (fromIntegral (length elems)) <> foldMap serializeType elems

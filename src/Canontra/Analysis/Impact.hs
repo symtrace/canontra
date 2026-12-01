@@ -31,7 +31,7 @@ module Canontra.Analysis.Impact
 import Control.DeepSeq (NFData)
 import Data.Aeson (FromJSON, ToJSON, encode)
 import qualified Data.ByteString.Lazy as BL
-import Data.List (nub, sort)
+import Data.List (sort)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -133,8 +133,8 @@ computeImpactSliceCSR targetFile bOld bNew (csr, nodes) allRepoFiles =
 
       -- Extract direct external callers of target file via transposed CSR adjacency slice
       directCallers =
-        sort $
-          nub
+        Set.toAscList $
+          Set.fromList
             [ callerSym
             | idx <- targetNodeIndices
             , callerIdx <- VU.toList (csrNeighborIndices transCsr idx)
@@ -158,14 +158,14 @@ computeImpactSliceCSR targetFile bOld bNew (csr, nodes) allRepoFiles =
 
         SeverityInterface ->
           let reachableSymbols = traverseInvertedCallersCSR normTarget (csr, nodes)
-              affected = sort (nub (normTarget : map (normalizeImpactPath . symFilePath) reachableSymbols))
+              affected = Set.toAscList (Set.fromList (normTarget : map (normalizeImpactPath . symFilePath) reachableSymbols))
               tests = findMatchingTests affected allRepoFiles
               saved = computeSavedPct affected allRepoFiles
           in (affected, tests, saved)
 
         SeverityDependency ->
           let reachableSymbols = traverseInvertedCallersCSR normTarget (csr, nodes)
-              affected = sort (nub (normTarget : map (normalizeImpactPath . symFilePath) reachableSymbols))
+              affected = Set.toAscList (Set.fromList (normTarget : map (normalizeImpactPath . symFilePath) reachableSymbols))
               tests = findMatchingTests affected allRepoFiles
               saved = computeSavedPct affected allRepoFiles
           in (affected, tests, saved)
@@ -207,13 +207,26 @@ traverseInvertedCallersCSR targetFile (csr, nodes) =
      ]
 
 -- | Discover test files associated with a set of modified source files.
+-- Uses O(log |A|) exact and affix-stripped set lookups before falling back to
+-- substring matching for irregular test names.
 findMatchingTests :: [FilePath] -> [FilePath] -> [FilePath]
 findMatchingTests affectedFiles allRepoFiles =
   let testFiles = filter isRepoTestFile allRepoFiles
       affectedBases = Set.fromList (map (T.toLower . T.pack . takeBaseName) affectedFiles)
+      stripAffixes t =
+        let s1 = maybe t id (T.stripPrefix "test_" t)
+            s2 = maybe s1 id (T.stripPrefix "spec_" s1)
+            s3 = maybe s2 id (T.stripSuffix "_test" s2)
+            s4 = maybe s3 id (T.stripSuffix ".test" s3)
+            s5 = maybe s4 id (T.stripSuffix "_spec" s4)
+            s6 = maybe s5 id (T.stripSuffix ".spec" s5)
+        in s6
       matchesTest tf =
         let tBase = T.toLower (T.pack (takeBaseName tf))
-        in any (\b -> b `T.isInfixOf` tBase || tBase `T.isInfixOf` b) affectedBases
+            tCore = stripAffixes tBase
+        in Set.member tBase affectedBases
+           || (not (T.null tCore) && Set.member tCore affectedBases)
+           || any (\b -> b `T.isInfixOf` tBase || tBase `T.isInfixOf` b) affectedBases
   in sort (filter matchesTest testFiles)
 
 -- | Check whether a repository file path corresponds to a test or specification file.

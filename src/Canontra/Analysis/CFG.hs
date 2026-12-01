@@ -21,6 +21,7 @@ module Canontra.Analysis.CFG
 import Control.DeepSeq (NFData)
 import Data.Aeson (FromJSON, ToJSON)
 import Data.List (sortBy)
+import Data.Maybe (fromMaybe)
 import Data.Ord (comparing)
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -104,31 +105,66 @@ extractDeclCFGs decl = case decl of
 -- | Build a ControlFlowGraph for a sequence of statements with entry block 0.
 buildFunctionCFG :: Text -> [Stmt] -> ControlFlowGraph
 buildFunctionCFG fnName stmts =
-  let (blocks, edges, _) = partitionBlocks 0 stmts 1
+  let (blocks, edges, _) = partitionBlocksWithDefers [] 0 stmts 1
       sortedBlocks = sortBy (comparing bbId) blocks
       sortedEdges  = sortBy (comparing (\e -> (edgeFrom e, edgeTo e, edgeCondition e))) edges
   in ControlFlowGraph fnName 0 sortedBlocks sortedEdges
 
-partitionBlocks :: BlockId -> [Stmt] -> BlockId -> ([BasicBlock], [CFGEdge], BlockId)
-partitionBlocks curId [] nextId =
-  ([BasicBlock curId [] TermExit], [], nextId)
+partitionBlocksWithDefers :: [Expr] -> BlockId -> [Stmt] -> BlockId -> ([BasicBlock], [CFGEdge], BlockId)
+partitionBlocksWithDefers defers curId [] nextId
+  | null defers = ([BasicBlock curId [] TermExit], [], nextId)
+  | otherwise =
+      let deferBlockId = nextId
+          curBlock = BasicBlock curId [] (TermJump deferBlockId)
+          deferBlock = BasicBlock deferBlockId [StmtExpr d | d <- defers] TermExit
+          edges =
+            [ CFGEdge curId deferBlockId CondUnconditional
+            , CFGEdge curId deferBlockId (CondException "defer")
+            ]
+      in ([curBlock, deferBlock], edges, deferBlockId + 1)
 
-partitionBlocks curId (s:ss) nextId = case s of
+partitionBlocksWithDefers defers curId (s:ss) nextId = case s of
+  StmtDefer dExpr ->
+    let nextDefers = dExpr : defers
+        nextBlockId = nextId
+        (nextBlocks, nextEdges, nextId1) = partitionBlocksWithDefers nextDefers nextBlockId ss (nextBlockId + 1)
+        thisBlock = BasicBlock curId [StmtDefer dExpr] (TermJump nextBlockId)
+        edges =
+          [ CFGEdge curId nextBlockId CondUnconditional
+          , CFGEdge curId nextBlockId (CondException "defer")
+          ] ++ nextEdges
+    in (thisBlock : nextBlocks, edges, nextId1)
+
   StmtReturn me ->
-    let block = BasicBlock curId [StmtReturn me] (TermReturn me)
-    in ([block], [], nextId)
+    if null defers
+      then ([BasicBlock curId [StmtReturn me] (TermReturn me)], [], nextId)
+      else
+        let deferBlockId = nextId
+            curBlock = BasicBlock curId [StmtReturn me] (TermJump deferBlockId)
+            deferBlock = BasicBlock deferBlockId [StmtExpr d | d <- defers] (TermReturn me)
+            edges =
+              [ CFGEdge curId deferBlockId CondUnconditional
+              , CFGEdge curId deferBlockId (CondException "defer")
+              ]
+        in ([curBlock, deferBlock], edges, deferBlockId + 1)
 
   StmtRaise me _ ->
-    let block = BasicBlock curId [StmtRaise me Nothing] (TermRaise me)
-    in ([block], [], nextId)
+    if null defers
+      then ([BasicBlock curId [StmtRaise me Nothing] (TermRaise me)], [], nextId)
+      else
+        let deferBlockId = nextId
+            curBlock = BasicBlock curId [StmtRaise me Nothing] (TermJump deferBlockId)
+            deferBlock = BasicBlock deferBlockId [StmtExpr d | d <- defers] (TermRaise me)
+            edges = [CFGEdge curId deferBlockId (CondException "defer")]
+        in ([curBlock, deferBlock], edges, deferBlockId + 1)
 
   StmtIf cond thenStmts elseStmts ->
     let thenBlockId = nextId
-        (thenBlocks, thenEdges, nextId1) = partitionBlocks thenBlockId thenStmts (thenBlockId + 1)
+        (thenBlocks, thenEdges, nextId1) = partitionBlocksWithDefers defers thenBlockId thenStmts (thenBlockId + 1)
         elseBlockId = nextId1
-        (elseBlocks, elseEdges, nextId2) = partitionBlocks elseBlockId elseStmts (elseBlockId + 1)
+        (elseBlocks, elseEdges, nextId2) = partitionBlocksWithDefers defers elseBlockId elseStmts (elseBlockId + 1)
         joinBlockId = nextId2
-        (joinBlocks, joinEdges, nextId3) = partitionBlocks joinBlockId ss (joinBlockId + 1)
+        (joinBlocks, joinEdges, nextId3) = partitionBlocksWithDefers defers joinBlockId ss (joinBlockId + 1)
 
         (condBlocks, condEdges, nextId4) = decomposeCondition curId cond thenBlockId elseBlockId nextId3
         joinFromThen = [CFGEdge thenBlockId joinBlockId CondUnconditional | not (null ss)]
@@ -140,9 +176,9 @@ partitionBlocks curId (s:ss) nextId = case s of
 
   StmtWhile cond bodyStmts elseStmts ->
     let bodyBlockId = nextId
-        (bodyBlocks, bodyEdges, nextId1) = partitionBlocks bodyBlockId bodyStmts (bodyBlockId + 1)
+        (bodyBlocks, bodyEdges, nextId1) = partitionBlocksWithDefers defers bodyBlockId bodyStmts (bodyBlockId + 1)
         exitBlockId = nextId1
-        (exitBlocks, exitEdges, nextId2) = partitionBlocks exitBlockId (elseStmts ++ ss) (exitBlockId + 1)
+        (exitBlocks, exitEdges, nextId2) = partitionBlocksWithDefers defers exitBlockId (elseStmts ++ ss) (exitBlockId + 1)
 
         (condBlocks, condEdges, nextId3) = decomposeCondition curId cond bodyBlockId exitBlockId nextId2
         edges = condEdges ++ [CFGEdge bodyBlockId curId CondUnconditional] ++ bodyEdges ++ exitEdges
@@ -151,9 +187,9 @@ partitionBlocks curId (s:ss) nextId = case s of
 
   StmtFor _ iter bodyStmts elseStmts ->
     let bodyBlockId = nextId
-        (bodyBlocks, bodyEdges, nextId1) = partitionBlocks bodyBlockId bodyStmts (bodyBlockId + 1)
+        (bodyBlocks, bodyEdges, nextId1) = partitionBlocksWithDefers defers bodyBlockId bodyStmts (bodyBlockId + 1)
         exitBlockId = nextId1
-        (exitBlocks, exitEdges, nextId2) = partitionBlocks exitBlockId (elseStmts ++ ss) (exitBlockId + 1)
+        (exitBlocks, exitEdges, nextId2) = partitionBlocksWithDefers defers exitBlockId (elseStmts ++ ss) (exitBlockId + 1)
 
         headerBlock = BasicBlock curId [] (TermBranch iter bodyBlockId exitBlockId)
         edges =
@@ -166,7 +202,7 @@ partitionBlocks curId (s:ss) nextId = case s of
 
   StmtLoop bodyStmts ->
     let bodyBlockId = nextId
-        (bodyBlocks, bodyEdges, nextId1) = partitionBlocks bodyBlockId bodyStmts (bodyBlockId + 1)
+        (bodyBlocks, bodyEdges, nextId1) = partitionBlocksWithDefers defers bodyBlockId bodyStmts (bodyBlockId + 1)
         headerBlock = BasicBlock curId [] (TermJump bodyBlockId)
         edges = [CFGEdge curId bodyBlockId CondUnconditional, CFGEdge bodyBlockId curId CondUnconditional] ++ bodyEdges
     in (headerBlock : bodyBlocks, edges, nextId1)
@@ -174,7 +210,7 @@ partitionBlocks curId (s:ss) nextId = case s of
   StmtSwitch expr cases defaultStmts ->
     let (caseBlocks, caseEdges, caseTerms, nextId1) = foldl stepCase ([], [], [], nextId) cases
         exitBlockId = nextId1
-        (defBlocks, defEdges, nextId2) = partitionBlocks exitBlockId (defaultStmts ++ ss) (exitBlockId + 1)
+        (defBlocks, defEdges, nextId2) = partitionBlocksWithDefers defers exitBlockId (defaultStmts ++ ss) (exitBlockId + 1)
         headerBlock = BasicBlock curId [] (TermSwitch expr caseTerms (Just exitBlockId))
         caseHeaderEdges = [CFGEdge curId bId (CondCase cExpr) | (cExpr, bId) <- caseTerms]
         defHeaderEdge = CFGEdge curId exitBlockId CondDefault
@@ -184,13 +220,13 @@ partitionBlocks curId (s:ss) nextId = case s of
     where
       stepCase (bAcc, eAcc, tAcc, nId) (cExpr, cStmts) =
         let cBlockId = nId
-            (cBlocks, cEdges, nId1) = partitionBlocks cBlockId cStmts (cBlockId + 1)
+            (cBlocks, cEdges, nId1) = partitionBlocksWithDefers defers cBlockId cStmts (cBlockId + 1)
         in (bAcc ++ cBlocks, eAcc ++ cEdges, tAcc ++ [(cExpr, cBlockId)], nId1)
 
   StmtMatch expr cases ->
     let (caseBlocks, caseEdges, caseTerms, nextId1) = foldl stepCase ([], [], [], nextId) cases
         exitBlockId = nextId1
-        (exitBlocks, exitEdges, nextId2) = partitionBlocks exitBlockId ss (exitBlockId + 1)
+        (exitBlocks, exitEdges, nextId2) = partitionBlocksWithDefers defers exitBlockId ss (exitBlockId + 1)
         headerBlock = BasicBlock curId [] (TermSwitch expr caseTerms (Just exitBlockId))
         caseHeaderEdges = [CFGEdge curId bId (CondCase cExpr) | (cExpr, bId) <- caseTerms]
         allBlocks = headerBlock : (caseBlocks ++ exitBlocks)
@@ -199,19 +235,19 @@ partitionBlocks curId (s:ss) nextId = case s of
     where
       stepCase (bAcc, eAcc, tAcc, nId) mc =
         let cBlockId = nId
-            (cBlocks, cEdges, nId1) = partitionBlocks cBlockId (mcBody mc) (cBlockId + 1)
+            (cBlocks, cEdges, nId1) = partitionBlocksWithDefers defers cBlockId (mcBody mc) (cBlockId + 1)
         in (bAcc ++ cBlocks, eAcc ++ cEdges, tAcc ++ [(mcPattern mc, cBlockId)], nId1)
 
   StmtTry tryBody handlers elseBody finallyBody ->
     let joinBlockId = nextId
-        (joinBlocks, joinEdges, nextId1) = partitionBlocks joinBlockId ss (joinBlockId + 1)
+        (joinBlocks, joinEdges, nextId1) = partitionBlocksWithDefers defers joinBlockId ss (joinBlockId + 1)
 
         (hasFinally, finBlockId, finBlocks, finEdges, nextId2) =
           if null finallyBody
           then (False, joinBlockId, [], [], nextId1)
           else
             let fId = nextId1
-                (fBlocks, fEdges, n2) = partitionBlocks fId finallyBody (fId + 1)
+                (fBlocks, fEdges, n2) = partitionBlocksWithDefers defers fId finallyBody (fId + 1)
                 fJoinEdge = [CFGEdge fId joinBlockId CondUnconditional | not (null ss)]
             in (True, fId, fBlocks, fEdges ++ fJoinEdge, n2)
 
@@ -222,7 +258,7 @@ partitionBlocks curId (s:ss) nextId = case s of
           then (afterTryTarget, [], [], nextId2)
           else
             let eId = nextId2
-                (eBlocks, eEdges, n3) = partitionBlocks eId elseBody (eId + 1)
+                (eBlocks, eEdges, n3) = partitionBlocksWithDefers defers eId elseBody (eId + 1)
                 eTargetEdge = [CFGEdge eId afterTryTarget CondUnconditional]
             in (eId, eBlocks, eEdges ++ eTargetEdge, n3)
 
@@ -230,7 +266,7 @@ partitionBlocks curId (s:ss) nextId = case s of
           foldl (stepHandler afterTryTarget) ([], [], [], nextId3) handlers
 
         tryBlockId = nextId4
-        (tryBlocks, tryEdges, nextId5) = partitionBlocks tryBlockId tryBody (tryBlockId + 1)
+        (tryBlocks, tryEdges, nextId5) = partitionBlocksWithDefers defers tryBlockId tryBody (tryBlockId + 1)
 
         entryBlock = BasicBlock curId [] (TermJump tryBlockId)
         entryEdge = CFGEdge curId tryBlockId CondUnconditional
@@ -262,38 +298,61 @@ partitionBlocks curId (s:ss) nextId = case s of
     where
       stepHandler targetId (bAcc, eAcc, hAcc, nId) (mExcExpr, _, hStmts) =
         let hBlockId = nId
-            (hBlocks, hEdges, nId1) = partitionBlocks hBlockId hStmts (hBlockId + 1)
+            (hBlocks, hEdges, nId1) = partitionBlocksWithDefers defers hBlockId hStmts (hBlockId + 1)
             hExitEdge = [CFGEdge hBlockId targetId CondUnconditional]
         in (bAcc ++ hBlocks, eAcc ++ hEdges ++ hExitEdge, hAcc ++ [(mExcExpr, hBlockId)], nId1)
 
   StmtWith items body ->
-    partitionDisposalBlock curId items body ss nextId False
+    partitionDisposalBlock defers curId items body ss nextId False
 
   StmtAsyncWith items body ->
-    partitionDisposalBlock curId items body ss nextId True
+    partitionDisposalBlock defers curId items body ss nextId True
+
+  _ | stmtHasTryOp s ->
+      let tryExpr = fromMaybe (ExprTryOp (ExprId "?")) (findStmtTryOp s)
+          okBlockId = nextId
+          errBlockId = okBlockId + 1
+          errBlock = BasicBlock errBlockId [StmtExpr d | d <- defers] (TermReturn Nothing)
+          (okBlocks, okEdges, nextId1) = partitionBlocksWithDefers defers okBlockId ss (errBlockId + 1)
+          curBlock = BasicBlock curId [s] (TermBranch tryExpr okBlockId errBlockId)
+          tryEdges =
+            [ CFGEdge curId okBlockId (CondTrue tryExpr)
+            , CFGEdge curId errBlockId (CondException "?")
+            ]
+      in (curBlock : errBlock : okBlocks, tryEdges ++ okEdges, nextId1)
 
   _ ->
     -- Collect non-branching statements into current block
     let (linear, rest) = span isLinearStmt (s:ss)
     in case rest of
       [] ->
-        ([BasicBlock curId linear TermExit], [], nextId)
+        if null defers
+          then ([BasicBlock curId linear TermExit], [], nextId)
+          else
+            let deferBlockId = nextId
+                thisBlock = BasicBlock curId linear (TermJump deferBlockId)
+                deferBlock = BasicBlock deferBlockId [StmtExpr d | d <- defers] TermExit
+                edges =
+                  [ CFGEdge curId deferBlockId CondUnconditional
+                  , CFGEdge curId deferBlockId (CondException "defer")
+                  ]
+            in ([thisBlock, deferBlock], edges, deferBlockId + 1)
       (r:rs) ->
         let nextBlockId = nextId
-            (nextBlocks, nextEdges, nextId1) = partitionBlocks nextBlockId (r:rs) (nextBlockId + 1)
+            (nextBlocks, nextEdges, nextId1) = partitionBlocksWithDefers defers nextBlockId (r:rs) (nextBlockId + 1)
             thisBlock = BasicBlock curId linear (TermJump nextBlockId)
             edge = CFGEdge curId nextBlockId CondUnconditional
         in (thisBlock : nextBlocks, edge : nextEdges, nextId1)
 
-partitionDisposalBlock :: BlockId -> [(Expr, Maybe Expr)] -> [Stmt] -> [Stmt] -> BlockId -> Bool -> ([BasicBlock], [CFGEdge], BlockId)
-partitionDisposalBlock curId items body ss nextId _isAsync =
+partitionDisposalBlock :: [Expr] -> BlockId -> [(Expr, Maybe Expr)] -> [Stmt] -> [Stmt] -> BlockId -> Bool -> ([BasicBlock], [CFGEdge], BlockId)
+partitionDisposalBlock defers curId items body ss nextId _isAsync =
   let resourceStmts = [StmtAssign (maybe [] pure mTarget) resExpr | (resExpr, mTarget) <- items]
       bodyBlockId = nextId
-      (bodyBlocks, bodyEdges, nextId1) = partitionBlocks bodyBlockId body (bodyBlockId + 1)
+      (bodyBlocks, bodyEdges, nextId1) = partitionBlocksWithDefers defers bodyBlockId body (bodyBlockId + 1)
       cleanupBlockId = nextId1
       joinBlockId = cleanupBlockId + 1
       cleanupBlock = BasicBlock cleanupBlockId [] (TermJump joinBlockId)
-      (joinBlocks, joinEdges, nextId2) = partitionBlocks joinBlockId ss (joinBlockId + 1)
+      (joinBlocks, joinEdges, nextId2) = partitionBlocksWithDefers defers joinBlockId ss (joinBlockId + 1)
 
       entryBlock = BasicBlock curId resourceStmts (TermJump bodyBlockId)
       entryEdge = CFGEdge curId bodyBlockId CondUnconditional
@@ -330,21 +389,51 @@ formatExcExpr (Just (ExprId name)) = name
 formatExcExpr (Just (ExprAttr _ name)) = name
 formatExcExpr (Just _) = "*"
 
+stmtHasTryOp :: Stmt -> Bool
+stmtHasTryOp s = case findStmtTryOp s of
+  Just _  -> True
+  Nothing -> False
+
+findStmtTryOp :: Stmt -> Maybe Expr
+findStmtTryOp = \case
+  StmtAssign _ e         -> findExprTryOp e
+  StmtAnnAssign _ _ mE   -> mE >>= findExprTryOp
+  StmtAugAssign _ _ e    -> findExprTryOp e
+  StmtExpr e             -> findExprTryOp e
+  StmtAssert e _         -> findExprTryOp e
+  _                      -> Nothing
+
+findExprTryOp :: Expr -> Maybe Expr
+findExprTryOp = \case
+  ExprTryOp e            -> Just (ExprTryOp e)
+  ExprBinary _ a b       -> case findExprTryOp a of Just r -> Just r; Nothing -> findExprTryOp b
+  ExprUnary _ a          -> findExprTryOp a
+  ExprCall f args kw     -> foldl pick (findExprTryOp f) (map findExprTryOp args ++ map (findExprTryOp . snd) kw)
+  ExprAttr e _           -> findExprTryOp e
+  ExprAwait e            -> findExprTryOp e
+  _                      -> Nothing
+  where
+    pick (Just x) _ = Just x
+    pick Nothing y  = y
+
 isLinearStmt :: Stmt -> Bool
-isLinearStmt = \case
-  StmtIf {}        -> False
-  StmtWhile {}     -> False
-  StmtFor {}       -> False
-  StmtAsyncFor {}  -> False
-  StmtLoop {}      -> False
-  StmtReturn {}    -> False
-  StmtRaise {}     -> False
-  StmtMatch {}     -> False
-  StmtSwitch {}    -> False
-  StmtTry {}       -> False
-  StmtWith {}      -> False
-  StmtAsyncWith {} -> False
-  _                -> True
+isLinearStmt s
+  | stmtHasTryOp s = False
+  | otherwise = case s of
+      StmtIf {}        -> False
+      StmtWhile {}     -> False
+      StmtFor {}       -> False
+      StmtAsyncFor {}  -> False
+      StmtLoop {}      -> False
+      StmtDefer {}     -> False
+      StmtReturn {}    -> False
+      StmtRaise {}     -> False
+      StmtMatch {}     -> False
+      StmtSwitch {}    -> False
+      StmtTry {}       -> False
+      StmtWith {}      -> False
+      StmtAsyncWith {} -> False
+      _                -> True
 
 formatCFG :: ControlFlowGraph -> Text
 formatCFG cfg =

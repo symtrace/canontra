@@ -158,9 +158,9 @@
         {
             "fingerprints": {
                 "call_graph": "072cb182b68ceaf5470e08f2dafd2904ad8b00b9e336ad1f1ec44076723a3496",
-                "composite": "1ed91948ba7a45bdba18a4652542fb0a3b31fb241b7481ad818a94028aad6c4e",
+                "composite": "cf45f8c97d72c50401c70e816395dd48c2cd94de527611f2857e0bffebbcf56e",
                 "control_flow": "23f09f5f486b85099304af9c9dc1f725ed8c7a942e6f07ae3545371d2114cbb7",
-                "data_flow": "d6040222d6243c39e26d0b99adcb804964122e6cbb47db80a7858a5b74c0df27",
+                "data_flow": "323ad9b9356a6a269033ffd474cd04b6a58e45e462fb75a1de07858505d08b9e",
                 "declaration": "89a764327f302877962227d1e44d6e4390e62c1886c70031ae5ce621e0de741f",
                 "dependency": "f4408dc0cc5db47b47893495ad976c776a7a0c5fe97fce48fe31ccbd011072ef",
                 "source": "1d3013cf14f23e25cc31a7cbe06ca3bec7f42258b861e26f08293a63cbf8a43e",
@@ -604,8 +604,8 @@
             "path": "tests\\type_check\\typing_error_handler.py"
         }
     ],
-    "repository_fingerprint": "173a56a683e4def0f7bfcb4e08d7977501100589a88cb4a9c94a45224c56bc0f",
-    "version": "0.3.0",
-    "whole_repo_call_graph": "69e9fed170f9be3b599f406a94c378a7b904a0d706d9cec9d92b7df768c48869",
-    "whole_repo_data_flow": "ea0930b55b7b42eecf60f9d30a12a4bdc94f263473396b2527102abab9686a45"
+    "repository_fingerprint": "91de39594f09c704ec90d2825c2c71cf19302665c46664cd6396c9e414eb7fbf",
+    "version": "0.4.0",
+    "whole_repo_call_graph": "8ec8440f77e4bb653f13c413593f06287216d5343c5347ab3823aae2a05c61fb",
+    "whole_repo_data_flow": "9af98251a754f8df4f668909d9e5a51b4554fbc49d04111794c609cb1eb48579"
 }

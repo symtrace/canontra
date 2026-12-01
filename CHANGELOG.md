@@ -6,6 +6,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to the [Haskell Package Versioning Policy (PVP)](https://pvp.haskell.org/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0.0] - 2026-12-01
+
+### Ultra-Low Latency Pipeline, Hardened Accuracy & Stateless AI Harness (`canontra snap`, Alpha)
+
+The v0.4.0 release delivers end-to-end performance optimization (1.80×–12.43× cold and 3.38×–15.18× warm speedups across the 15-repo benchmark corpus), deepened multi-language semantic and type-contract accuracy, and an experimental stateless AI harness sub-versioning CLI (`canontra snap`, Alpha).
+
+#### Added
+
+- **Stateless AI Harness Semantic Sub-Versioning (`Canontra.Harness.*`, `canontra snap` — Alpha)**:
+  - **Alpha Feature** (`schema_version: "0.1-alpha"`, `stability: "alpha"`): zero-daemon, zero-IPC, zero-`.git`-mutation semantic checkpoints stored under `.canontra/snaps/` (`HEAD`, `ledger.jsonl`, `objects/`, `manifests/`).
+  - Subcommands: `canontra snap init|mark|diff|guard|rewind|log|gc`, with `--label`, `--agent`, `--skip-noop`, `--compact`, `--against`, `--forbid`, `--allow-paths`, `--file`, `--dry-run`, `--limit`, `--keep-last`, `--dir`, and `--json`.
+  - Auto-creates `.canontra/.gitignore` on `snap init`; enforces `isSafeSnapId`, `isSafeRelativeFilePath` + `canonicalizeSafePath`, and SHA-256 `readVerifiedBlob` preflight verification prior to any file mutation on `snap rewind`.
+  - 9-tier semantic triage classifying turns as `no_change`, `semantic_noop`, `internal_logic`, or `contract_change`, paired with CSR blast-radius test commands and tier policy gates (`canontra snap guard`).
+  - Documented in full in [HARNESS.md](HARNESS.md).
+
+- **CNTR\x07 Incremental Binary Slab Cache (`Canontra.Cache.SlabV7`)**:
+  - Extends 4KB CRC-32C protected slab pages with full 9-tier `FingerprintBundle` storage and compact per-file `FileGraphSummary` payloads for warm and single-file dirty whole-repository graph synthesis (`buildWholeRepoCallGraphFromSummaries`, `buildWholeRepoDataFlowFromSummaries`) without re-parsing untouched source files.
+  - Transparent read-upgrade compatibility for `CNTR\x06` and `CNTR\x05` caches (`readAnySlabCacheForV7`).
+
+#### Changed
+
+- **Single-Pass Pipeline Fusion & Algorithmic Speedups**:
+  - Added `CanonicalProgram` / `toCanonicalProgram` in `Canontra.Normalize.Normalize` and fused single-pass bundle hashing (`Canontra.Fingerprint.Bundle`), eliminating redundant multi-pass AST traversals and double parses in `computeManifest`.
+  - Replaced quadratic `Data.List.nub` hotspots in `WholeRepoGraph` and `TypeContract` with `Set`/`IntMap` structures, fixed lazy list concatenation in `DFG`, and upgraded `ChaseLevDeque` in `Canontra.Repository.Parallel` to mutable `MV.IOVector` circular buffers.
+  - Upgraded polyglot lexers/parsers (`Python`, `FastPython`, `JS`, `Go`, `Rust`, `Polyglot`, `FastScan`) toward ByteString/SIMD scanning, eliminating `T.snoc`/`T.head`/`T.tail` pathologies.
+
+- **Semantic & Type-Contract Accuracy Hardening**:
+  - **Structural Type Contracts ($F_T$)**: Fixed-width ABI scalar distinction, mutability qualifiers (`Mutability`), and ordered tuple contracts (`TypeTuple`).
+  - **Purity & IEEE-754 Guards (`Canontra.Normalize.Algebraic`)**: Added `containsFloatOperand` non-associativity guards for IEEE-754 floats and `isNonTrappingPureExpr` short-circuit/trapping guards.
+  - **Language-Specific $\alpha$-Scoping (`Canontra.Normalize.Alpha`)**: Hardened lexical scoping across Rust sequential `let` shadowing, Go `:=` short variable declarations, JavaScript `var` hoisting, and Python LEGB + walrus bindings (`canonicalizeAlphaModuleForLang`).
+  - **Lengauer-Tarjan Dominators & Whole-Repo Resolution**: Added `computeDominators` / `computeDominanceFrontiers` in `Canontra.Analysis.CFGCanonical`, improved Go directory package merging and TypeScript/JS barrel resolution in `WholeRepoGraph`, and updated repository Merkle root `F_R` to fold composite `F4`.
+
+- **Empirical Benchmarking & Documentation Sync**:
+  - Extended `bench/Bench.hs` with RQ18 (`SlabV7` + summary synthesis) and RQ19 (`canontra snap`), enforcing strict `NFData` (`nf`) across all 159 microbenchmarks.
+  - Replaced `Start-Process -Wait` with sub-millisecond `.NET ProcessStartInfo` timing in `researchBenchmarks/run_v0.4.0_benchmarks.ps1`; cold ingestion across all 15 repositories improved **4.07×** overall (`135.20 s` $\to$ `33.18 s`) and warm ingestion improved **9.07×** (`129.10 s` $\to$ `14.23 s`), up to **205.1× faster than CodeQL** (`ripgrep`) and **86.7× faster** on 994-file `prometheus`.
+
 ## [0.3.0.0] - 2026-10-28
 
 ### Deep Algebraic Equivalence, $\alpha$-Invariance & CSR-Native CIA 2.0 Milestone

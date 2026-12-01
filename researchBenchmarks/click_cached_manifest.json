@@ -32,13 +32,13 @@
         {
             "fingerprints": {
                 "call_graph": "b99afbe658bbfbb8cf6a8fdd56bbcbac7c2474158c965cb36cfe4d36524ab9fd",
-                "composite": "6bfbefcaf700159de30de1d4da6a8e6b7429d58537595ed2d098c60b738273d3",
-                "control_flow": "62dcc58b7e4dc5fd0c1b166185af55ca75eea40de1aac89bf2c1f94d0b89ef5a",
-                "data_flow": "8fcaa56628db443150464660699dd14a38a221ececc4a6b1c10b56fa04e74267",
+                "composite": "8f9e82c81caba698af22a7dcdcd62e7ef327c2d136ebec3f09c69cee45d88833",
+                "control_flow": "7d07a4b324677ad1ac7eeb39efacb74456bdd9bb6cafdf9e1ee7b2060fa0b691",
+                "data_flow": "e402444297ce30506b8023a763854ac9a7baede4b521ed7f6b27a145fabe8957",
                 "declaration": "931ae7fa9de32a0a9a0bfb6910ba4f19f1a4440f8914ebeff8e2d62b48acf03b",
                 "dependency": "766059b1821f85e788498212be53bf48aebfd2eddaf49103241197d8347d05b9",
                 "source": "a7d81907d9fd3726d27587b12a8fcb688f98b8663e4b25c85115aadc634ade07",
-                "structural": "754fb21141cd29fb3a7d97669689b89c8c50b48872a453d6d155c2787d70f148",
+                "structural": "13790ee097876fab1b06d14825a80da0e32f4f56d3316ccdd4f8e825740dd81d",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "examples\\completion\\completion.py"
@@ -102,9 +102,9 @@
         {
             "fingerprints": {
                 "call_graph": "686a5d1cc6820addd3ccee1b71bbd04f30148dbdb6f33218f173f6dbcdd6c60f",
-                "composite": "bb2579ae28d6545c8b8b7ba3c94f655bbd4164ce76913f1c46b540b2c5010891",
+                "composite": "5c299aac20df361398868d2955202cdf30cbdb39e5a6402043468d13a2446c26",
                 "control_flow": "b76be7766e6647bdf602444af8216a1c390f4d398efc85933239c0493451e563",
-                "data_flow": "4b4f358254eba4ce7bade6b1117fd6c671420c0f0641e6d9240809dec8453d55",
+                "data_flow": "0764221eaed3249927ac03180e1779c12a2be4a214eeae31c9d92d4e05850974",
                 "declaration": "ade77ee3742cecd2c295b373d65565c54cbdf645683d069e9550116e63f83a95",
                 "dependency": "913ea43884e2ab2443b76bb0ab6cd7f096fff7e10211b452db7478e153771d55",
                 "source": "1c6743acb2bafa2b50c74c9765c459b50dce6cef0c4a4d7de089fdc6d2cf78a5",
@@ -116,9 +116,9 @@
         {
             "fingerprints": {
                 "call_graph": "a7d84a4b556048075fdbac264f907d7a72e1b9e5a60503811fc2050e3690b8fd",
-                "composite": "42f6fb65440f1fb9ef48812af1a6e2d1d42f7afa4b3519bfeae1f14453132f09",
+                "composite": "7aafa1706650d7a4d806a5976928f0593a9c8ae4ac6ace335b4710deb25a10fc",
                 "control_flow": "53517321c445dff191760ca35e91e22a802b12ef35e9869f015ed97f0cacd2ac",
-                "data_flow": "df56ac02ca14949ff04bd0bde9be851f5c6376d1501a2a24fbca9fc5472f76b6",
+                "data_flow": "b57a9d02ad269976fcc7459b613764827598aabc64746c6fc19829778dc49a00",
                 "declaration": "a8cef9e45964be5f9406f85566dee0601f65f97a389e5b7002910785b8e19d27",
                 "dependency": "c1304bff4b7f4451a893ac6189e5afdd25b56ef46f70bb5c0f9e92ca770046fe",
                 "source": "ada14773efe7de0ce0d148115fbb6423319d1b2a625d5d5ed520917a122b2774",
@@ -172,28 +172,28 @@
         {
             "fingerprints": {
                 "call_graph": "be4eb4bc2766d614f37bdaea0e1b16769948ae64daa0034011a813a1b58324dc",
-                "composite": "ffcd9681b42b35e4f37444c55498d6bfce322df693448d9e80348abaeea560ba",
+                "composite": "ba04c12283c11b673a81a56288a89dab38f201b56ae6a8d4e86bd63bb58b5289",
                 "control_flow": "0c6db244b573ea709d38673d5a3c37e7b549dcaa7a85c401b9010f74e03a7b18",
-                "data_flow": "49610fbfa6ea214be43918a8b294976868831066822774bcaffecb16694bac15",
+                "data_flow": "f5dc1bad1bb8d2cf789af96c5afd84398be1d5d739b8fd6f39861f829275dec6",
                 "declaration": "e9ad7b0cc6cfe68a2162d44a65d85067ef2f38bda86e74455d73991b9b5b6176",
                 "dependency": "fbb371de3ef54574572b01c41a17fc842596a3118b574c36966fed504430ca95",
                 "source": "0afcec064a6c7b7079f0da741a85f7b004933b82e7b9bd134ea48ef2a0eff924",
                 "structural": "5f5ef6c52f495ee0010ac21de786b4f7d93acff1616f96460685dd4a23c7c0d0",
-                "type_contract": "28759883bb116e4bce896799c3e4ba7b6adb5e20c5cbcc8c9ff0cdca1b7ea8fa"
+                "type_contract": "b4c90f655a9e55da778da8e8d85551602bad8577d8045fef74d1b9c405eb7264"
             },
             "path": "src\\click\\_textwrap.py"
         },
         {
             "fingerprints": {
                 "call_graph": "743bbe244be06a99d79362749bec94b11ed74d8898d4ef7942def34dc0b12e69",
-                "composite": "ae008efc56c746c2d43efb60361088b816f2a3e7005714baa1f4a9776163ad81",
-                "control_flow": "8cbe88deb76542ee550d9a324329ea7f82f710f22af72a5b73aa2e4eddb83dfc",
-                "data_flow": "59103b03e34221d0ac6ae407887523ce8e890526c5024659825180261e2245ee",
+                "composite": "e21cd2158f1e0bd30a3aaf8d3deca0131fb913cdaf65aa3da24c3891ea1e4687",
+                "control_flow": "7abb5d805cf0b39ae221f6efea2e3680013d3bf0527be6a08865252be8ca25aa",
+                "data_flow": "704b4e9b38b531045f66a389acc90b10d1fceb53ce32c8e5d7dccc19711bdd18",
                 "declaration": "984003e5eee187e17432f231e3b64940934b0aec02bbd1c730f58f842aff1e51",
                 "dependency": "da0512a7038b9b2bbaf419e6d6b0508f684a9f610bc5765b11e6871e6ce8af7c",
                 "source": "ac08856809854f050a372fe34a50c46e24271733c9dca47896f677c4a6e3586d",
-                "structural": "456bfdbfd3dd23668afa6484807ffd6f495e19956a9dba195f7b9ba26740032d",
-                "type_contract": "41d340c7c80fd92ff0eab984e030ac020d7f954e56cbb93ac85f512db5788368"
+                "structural": "2f4954edff6aee8c2e659d1a120e0e8be28cefbcf7ba71cb5cd1081d0064212d",
+                "type_contract": "2a1993354d1f92a5c3454c80e973901b03a4e600afda893ab89ffedf690ca423"
             },
             "path": "src\\click\\_winconsole.py"
         },
@@ -270,13 +270,13 @@
         {
             "fingerprints": {
                 "call_graph": "9def93bf8f920f3d9f81c9a7111e96703efb8215503bdd333ee1778d92cf030c",
-                "composite": "1992b5bcf9569545f49c041ed7c9871abeda8e99e8b60d64a6467c2b0a10e789",
-                "control_flow": "38b6bc95ec6fac0bd0263fa24dae8bb715734c9f488b2734d804e251551ac5c5",
-                "data_flow": "918ee552540d6788addebc59a7263138a3bf8097c4da5f541fdc1c8d070e8ab6",
+                "composite": "63cf7987745670dcd0a1315632f757da9ff165020bf82d2dd64a2c412b841719",
+                "control_flow": "a929e58162ca1bedbdcd1de818fdda62bdd06a24d77f49720a5ef63e5919912b",
+                "data_flow": "e091c409ed34b02a978bb9b450255c88f55bd68c42b65072c1b3275696aef7f6",
                 "declaration": "48fd0eeae6eb9bf531ff8a5d897389962a4af63fe957a18a8f427b308f6b9752",
                 "dependency": "0787e4a991463777e08c27f28e5ab2078039465d51ea18f0f267011ef97b4b83",
                 "source": "7a5d094b361036e76e518bd9bd0c1065dbb2dd3553622b649c108a004910b519",
-                "structural": "82695f779b0e6dcc65279275b71330641fc4bb961f3469a53e5c0ff829004e94",
+                "structural": "e3a051e3ac5091b3cde2cb59ccb1c8dcef01cd89c110caa88f9c1bad402416f8",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "tests\\test_commands.py"
@@ -354,13 +354,13 @@
         {
             "fingerprints": {
                 "call_graph": "10550fc23ea7b5f7ad26c72f42bd0b80b4e51beda8ad90579a98e1dc4a3c52ab",
-                "composite": "d39e720d9bd6e22efba1a3bace4c9ca7cb92f4962f1bd3af587de11080497489",
-                "control_flow": "e9e47d6fd7466126bcc00ae084214fca2fca9415217a2965398d3512047251f3",
-                "data_flow": "7a9fed6c6b65027ea6ce78ff6c8d5e7e5022a843d7412fe0d795bb27d3f7a3e1",
+                "composite": "f5b18176492dc9f0985b40ecdc4c3c4bd53f9bb02a9f26466a16f2a247f2f260",
+                "control_flow": "c7108c7c69636958a0c09d5348b0abff1eef04ceb886882bd2a7fd5bc0745f26",
+                "data_flow": "6756a1fcabc57d53df105b1f048d5650f869c3b89e8f3d952ccc50f7b6f01f83",
                 "declaration": "8833a1f95fbad9af0f38af7a15f7a5841c18a3a4e2990be1c686d90032d8ebc8",
                 "dependency": "2f8e67d4e8735e0900bd0371683a770a5b98277c92a0d7f13736b9a4eef3024f",
                 "source": "de93829e8ceb879ea5b413db97899a80912938483c97eddf8e8e5bfc10774122",
-                "structural": "4c25f60d54395d0bb52a935e3ceb7a959603dfc51001e0dcfbceed04d9a8b394",
+                "structural": "f617c97c0dbcad047662f0ef3816d8f6c37bb12b1befec338c3ca8645c267263",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "tests\\test_imports.py"
@@ -758,8 +758,8 @@
             "path": "tests\\typing\\typing_version_option.py"
         }
     ],
-    "repository_fingerprint": "e99fc79f78c3472623e57da2a945988188a26d7eaacf269ed33116c9ce02dc77",
-    "version": "0.3.0",
-    "whole_repo_call_graph": "6523f4b5c26ed7653b14863dfa33d91c142c44c0475e1702b7bb3773b11fbce3",
-    "whole_repo_data_flow": "665df9b138ec4dd5264badcb58c755d01592a605c8a9b0cef42207a143f28563"
+    "repository_fingerprint": "ecccb6e85083180cb449d8ad88684773f804a898361d66b88d1ea949c467b81a",
+    "version": "0.4.0",
+    "whole_repo_call_graph": "0e4f5e073c6e0860685aeb15573c88cb85d87a84bf308e8121c9304fdaa7de3d",
+    "whole_repo_data_flow": "5c53bbe99ca95f4b1702d5acde6773047e3caa4ea50344786d87df7da4bc119c"
 }

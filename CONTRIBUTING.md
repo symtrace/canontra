@@ -38,7 +38,7 @@ We maintain a strict zero-warning and zero-failure policy across our entire test
 stack test --pedantic
 ```
 
-All 618+ automated tests should pass cleanly without any compiler warnings or test failures.
+All 795 automated tests should pass cleanly without any compiler warnings or test failures.
 
 ## Core Architectural Constraints
 
@@ -54,9 +54,12 @@ To preserve Canontra's production guarantees, all contributions must adhere to t
    Ensure all binary serialization is strictly Big-Endian. Never rely on host CPU endianness or host filesystem path separators. Always normalize paths to forward slashes.
 
 4. High-Performance Memory Hygiene:
-   Where possible, avoid allocating deeply nested pointer-heavy tree structures on the garbage-collected heap. Use Flat Linear Arenas and unboxed Vectors for AST representations, Unboxed Compressed Sparse Row (CSR) matrices for whole-repository graphs (`Canontra.Analysis.CSRGraph`), 64-byte aligned slab records for `CNTR\x06` caching, and SwissTables for symbol interning.
+   Where possible, avoid allocating deeply nested pointer-heavy tree structures on the garbage-collected heap. Use Flat Linear Arenas (`Canontra.IR.Arena`) and unboxed Vectors for AST representations, ByteString-native lexing (`flatparse` / `SIMDScan`), Unboxed Compressed Sparse Row (CSR) matrices for whole-repository graphs (`Canontra.Analysis.CSRGraph`), 4KB aligned `CNTR\x07` slab records (`Canontra.Cache.SlabV7`), mutable `MV.IOVector` Chase-Lev work-stealing buffers (`Canontra.Repository.Parallel`), and SwissTables for symbol interning.
 
-5. Strict Compiler Flags:
+5. Stateless AI Harness Hygiene (`Canontra.Harness.*` - Alpha):
+   All changes to `canontra snap` (`Store`, `SubVersion`, `Guard`) must preserve zero background daemons, zero IPC/network sockets, zero `.git` mutation, strict preflight SHA-256 verification and path containment prior to `snap rewind`, and auto-ignored `.canontra/` state.
+
+6. Strict Compiler Flags:
    The codebase compiles under `-Wall -Werror -Wcompat -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns -Wmissing-export-lists -Wpartial-fields -Wredundant-constraints`. Unused imports, missing export lists, or non-exhaustive pattern matches will fail the build.
 
 ## How to Add a New Transformation or Parser Feature
@@ -73,7 +76,7 @@ When extending Canontra's polyglot parsers or normalization rules:
    Add both a soundness test (verifying that the transformation preserves F1, F2, F_T, and F4) and a sensitivity test (verifying that mutating the logic changes F1 and F4) in `test/Canontra/MetamorphicSpec.hs`.
 
 4. Update Documentation:
-   Update `technicalSpecs.md` and `README.md` if your change introduces new flags or language features.
+   Update `README.md`, `HARNESS.md`, `CHANGELOG.md`, `SECURITY.md`, and `technicalSpecs.md` if your change introduces new flags, harness contracts, or language features.
 
 ## Submitting Pull Requests
 
@@ -85,10 +88,13 @@ Follow this workflow to submit your contribution:
 2. Make your changes and commit with clear, descriptive commit messages:
    `git commit -m "Add TypeScript union type sorting in F_T type contract"`
 
-3. Verify syntax and tests:
+3. Verify syntax, linting, and tests:
    `stack test --pedantic`
+   `hlint --hint=.hlint.yaml src app bench test`
    `bash -n install.sh`
    `powershell -NoProfile -Command "Get-Command .\install.ps1 -Syntax"`
+
+   Every Pull Request automatically runs `.github/workflows/ci.yml` (strict `-Wall --pedantic` build & 795 tests), `.github/workflows/lint.yml` (`HLint` + `reviewdog` inline review, `shellcheck`, `actionlint`, `cabal check`), and `.github/workflows/security.yml` (zero-trust invariant gate, Gitleaks secret scan, OSV-Scanner dependency audit, and `zizmor` workflow audit).
 
 4. Push your branch to GitHub and open a Pull Request against `main`.
 
@@ -97,4 +103,3 @@ Follow this workflow to submit your contribution:
 ## Code of Conduct
 
 We are committed to providing a friendly, safe, and welcoming environment for everyone. Please be respectful, constructive, and collaborative in all discussions, issues, and pull requests.
-

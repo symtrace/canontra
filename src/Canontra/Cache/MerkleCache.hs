@@ -68,6 +68,7 @@ import Canontra.Cache.Common
 import Canontra.Cache.Inode (FileMetadata (..))
 import Canontra.Cache.PagedCache (decodeBinaryCacheV5, lookupBinaryCacheV5)
 import Canontra.Cache.SlabV6 (decodeSlabV6Binary, lookupSlabBinaryBS)
+import Canontra.Cache.SlabV7 (SlabV7Entry (..), decodeSlabV7Binary, lookupSlabV7BinaryBS)
 import Canontra.Types (Fingerprint (..), FingerprintBundle (..))
 
 -- | Lookup an entry in an in-memory MerkleCache with case-folding fallback.
@@ -239,6 +240,9 @@ decodeBinaryCache bs
   | otherwise =
       let !ver = readWord16LE bs 4
       in case ver of
+        7 -> case decodeSlabV7Binary bs of
+               Just (entries, _) -> Just $ MerkleCache $ Map.map (\e -> MerkleCacheEntry (fmSize (sv7Meta e)) (fmMtime (sv7Meta e)) (sv7Bundle e)) entries
+               Nothing -> Nothing
         6 -> case decodeSlabV6Binary bs of
                Just (entries, _) -> Just $ MerkleCache $ Map.map (\(m, b) -> MerkleCacheEntry (fmSize m) (fmMtime m) b) entries
                Nothing -> Nothing
@@ -383,6 +387,7 @@ lookupBinaryCache path meta bs
   | otherwise =
       let !version = readWord16LE bs 4
       in case version of
+        7 -> fmap fst (lookupSlabV7BinaryBS path meta bs)
         6 -> lookupSlabBinaryBS path meta bs
         5 -> lookupBinaryCacheV5 path meta bs
         4 -> lookupV4

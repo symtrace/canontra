@@ -1,6 +1,6 @@
 # Security Policy and Architecture
 
-Version: v0.3.0.0 (Release v0.3.0)
+Version: v0.4.0.0 (Release v0.4.0)
 Target: Canontra Production Release
 Organization: SymtraceLabs Security Team
 
@@ -32,14 +32,14 @@ To prevent denial-of-service, zip-bombs, and memory exhaustion attacks:
 * Bounded Graph Traversal: Dominator tree computations and data-flow reachability passes enforce finite iteration bounds, guaranteeing termination on arbitrary control flow graphs.
 * Bounded CSR Batch Reachability: Multi-source reachability BFS queues allocate memory strictly bounded by the total number of repository symbols, preventing runaway allocations on cyclic or adversarial graph structures.
 
-### 4. Memory Safety and Binary Slab Cache Security (CNTR v6)
+### 4. Memory Safety and Binary Slab Cache Security (`CNTR\x07` / `SlabV7`)
 
 * Pure Haskell Runtime: Built on GHC 9.6.6 with pure functional semantics. The core library strictly avoids unmanaged pointer manipulation.
 * Flat Linear Arena & Unboxed CSR Protection: Unboxed vector representations prevent heap-allocated pointer corruption and enforce strict array boundary checking.
-* 4KB Paged Radix Slab Cache Security (`CNTR\x06`):
-  * Every 4,096-byte slab page in `.canontra/cache.bin` is protected by an IEEE 802.3 CRC-32C checksum.
-  * Corrupted cache pages are discarded and recomputed in isolation (`salvageSlabCacheFile`) without crashing the engine.
-  * Cache writes are staged to a private temporary file and finalized using `atomicSwapWithRetry` with exponential backoff and jitter, preventing Windows Defender / SearchIndexer lock failures and torn writes during sudden termination.
+* 4KB Paged Radix Slab Cache Security (`CNTR\x07`, `Canontra.Cache.SlabV7`):
+  * Every 4,096-byte slab page in `.canontra/cache.bin` is protected by an IEEE 802.3 CRC-32C checksum alongside per-file `FileGraphSummary` metadata.
+  * Corrupted cache pages are discarded and recomputed in isolation (`decodeSlabV7Resilient` / `readSlabV7FileResilient`) without crashing the engine.
+  * Cache writes are staged to a private temporary file and finalized using `atomicSwapWithRetry` / `atomicSwapWithRetry_` with exponential backoff and jitter, preventing Windows Defender / SearchIndexer lock failures and torn writes during sudden termination.
 
 ### 5. Safe Git and CI Change Impact Analysis Integration
 
@@ -49,6 +49,16 @@ When querying revision history, branch snapshots, or evaluating PR batch change 
 * No Shell Execution: Arguments are passed directly to OS process spawning routines without invoking intermediate shells (`sh`, `bash`, `cmd.exe`, or `powershell.exe`), eliminating shell injection vectors.
 * Path Sanitization: All file paths reported by `git diff --name-only` are validated via `canonicalizeSafePath` before being processed by the CSR reachability engine.
 * Read-Only Access: Canontra only executes read-only inspection commands. It never modifies, commits, or alters repository git state.
+
+### 6. AI Harness Sub-Versioning (`canontra snap` - Alpha) Security & Rollback Guarantees
+
+The stateless `canontra snap` subsystem (`Canontra.Harness.Store`, `Canontra.Harness.SubVersion`, `Canontra.Harness.Guard`) adds content-addressed checkpoints under `.canontra/snaps/` with strict local confinement:
+
+* Zero `.git` Mutation & Auto-Exclusion: `.canontra/snaps/` stores local CAS blobs (`objects/`), manifests (`manifests/`), `HEAD`, and `ledger.jsonl` without running `git` write commands or altering `.git/`. `ensureSnapStore` automatically writes `.canontra/.gitignore` so harness artifacts never leak into commits.
+* Identifier & Path Containment Validation: `isSafeSnapId` rejects `..`, slashes, backslashes, leading dots, or malformed IDs (exiting with POSIX code `4`). `snapRewind` validates every path with both `isSafeRelativeFilePath` and `canonicalizeSafePath` against the workspace root (and existing parent directories) before touching disk.
+* Preflight SHA-256 Blob Verification: Before `snap rewind` modifies or removes any workspace file, `preflightRewind` reads and SHA-256 verifies every target CAS object via `readVerifiedBlob`. Tampered or truncated objects abort cleanly with zero partial filesystem mutation.
+* Atomic Swap & Untracked File Preservation: Restored files are staged in temporary `.tmp.<pid>` files and swapped atomically via `atomicSwapWithRetry_`. Unrelated untracked workspace files are never deleted on rollback (only tracked files added after the target snapshot relative to `HEAD`).
+* Zero Daemons & Zero Telemetry: All harness operations run purely synchronously per CLI invocation with zero background processes, zero IPC sockets, and zero network egress.
 
 ## Reporting a Security Vulnerability
 

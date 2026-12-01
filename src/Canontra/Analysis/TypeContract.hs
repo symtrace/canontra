@@ -18,7 +18,8 @@ structural normal forms. It enforces:
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
 module Canontra.Analysis.TypeContract
-  ( StructuralType (..)
+  ( Mutability (..)
+  , StructuralType (..)
   , MethodContract (..)
   , InterfaceContract (..)
   , makeUnion
@@ -32,15 +33,17 @@ module Canontra.Analysis.TypeContract
   , extractTypeContracts
   , areStructurallyEqual
   , isSubtypeOf
+  , isStructuralSubtype
   ) where
 
 import Control.DeepSeq (NFData)
 import Data.Aeson (FromJSON, ToJSON)
 import Data.Char (isAlphaNum)
-import Data.List (nub, partition, sort, sortBy)
+import Data.List (partition, sortBy)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
+import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 import GHC.Generics (Generic)
@@ -56,6 +59,13 @@ import Canontra.IR.Declaration
   )
 import Canontra.IR.Program (Module (..), Program (..))
 
+-- | Mutability qualifier for borrowed references and raw pointers.
+data Mutability
+  = Immut
+  | Mut
+  deriving stock (Eq, Ord, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, NFData)
+
 -- | Language-independent canonical structural type representation.
 data StructuralType
   = TypePrimitive !Text
@@ -67,6 +77,9 @@ data StructuralType
   | TypeOptional !StructuralType
   | TypeGeneric !Text ![StructuralType]
   | TypeRecVar !Int
+  | TypeRef !Mutability !StructuralType
+  | TypePtr !StructuralType
+  | TypeTuple ![StructuralType]
   deriving stock (Eq, Ord, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, NFData)
 
@@ -75,7 +88,7 @@ data StructuralType
 makeUnion :: [StructuralType] -> StructuralType
 makeUnion types =
   let flattened = concatMap flattenU types
-      deduped = sort (nub flattened)
+      deduped = Set.toAscList (Set.fromList flattened)
   in case deduped of
     []  -> TypePrimitive "never"
     [t] -> t
@@ -89,7 +102,7 @@ makeUnion types =
 makeIntersection :: [StructuralType] -> StructuralType
 makeIntersection types =
   let flattened = concatMap flattenI types
-      deduped = sort (nub flattened)
+      deduped = Set.toAscList (Set.fromList flattened)
   in case deduped of
     []  -> TypePrimitive "any"
     [t] -> t
@@ -101,7 +114,7 @@ makeIntersection types =
 -- | Smart constructor for structural Record types enforcing canonical field sorting.
 makeRecord :: [(Text, StructuralType)] -> StructuralType
 makeRecord fields =
-  TypeRecord (sortBy (comparing fst) (nub fields))
+  TypeRecord (sortBy (comparing fst) (Set.toList (Set.fromList fields)))
 
 -- | Canonical method contract.
 data MethodContract = MethodContract
@@ -120,7 +133,8 @@ data InterfaceContract = InterfaceContract
   } deriving stock (Eq, Ord, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, NFData)
 
--- | Normalize a raw type string into canonical 'StructuralType' across polyglot languages.
+-- | Normalize a raw type string into canonical 'StructuralType' across polyglot languages,
+-- preserving exact integer/unsigned/float bit-widths, pointer/reference mutability, and tuple order.
 parseTypeString :: Text -> StructuralType
 parseTypeString raw =
   let clean = stripOuterParens (T.strip (normalizeLifetimes raw))
@@ -130,33 +144,34 @@ parseTypeString raw =
     _ | T.null clean -> TypePrimitive "any"
       | length unionParts > 1 ->
           makeUnion (map parseTypeString unionParts)
-      | length interParts > 1 ->
+      | not (T.isPrefixOf "&" clean) && length interParts > 1 ->
           makeIntersection (map parseTypeString interParts)
       | T.isPrefixOf "~" clean ->
           parseTypeString (T.drop 1 clean)
+      | T.isPrefixOf "*mut " clean ->
+          TypePtr (TypeRef Mut (parseTypeString (T.drop 5 clean)))
+      | T.isPrefixOf "*const " clean ->
+          TypePtr (parseTypeString (T.drop 7 clean))
       | T.isPrefixOf "*" clean ->
-          parseTypeString (T.drop 1 clean)
-      | T.isPrefixOf "&mut " clean ->
-          parseTypeString (T.drop 5 clean)
+          TypePtr (parseTypeString (T.drop 1 clean))
       | T.isPrefixOf "&" clean ->
-          parseTypeString (T.drop 1 clean)
+          let rest0 = T.strip (stripLeadingLifetime (T.drop 1 clean))
+          in case T.stripPrefix "mut " rest0 of
+               Just mutInner -> TypeRef Mut (parseTypeString mutInner)
+               Nothing ->
+                 case T.stripPrefix "mut" rest0 of
+                   Just mutRest
+                     | Just (c, _) <- T.uncons mutRest
+                     , not (isAlphaNum c || c == '_') ->
+                         TypeRef Mut (parseTypeString mutRest)
+                   _ -> TypeRef Immut (parseTypeString rest0)
       | T.isPrefixOf "{" clean && T.isSuffixOf "}" clean ->
           parseRecordLiteral (T.drop 1 (T.dropEnd 1 clean))
-      | T.isPrefixOf "(" clean && T.isSuffixOf ")" clean && "," `T.isInfixOf` clean ->
+      | T.isPrefixOf "(" clean && T.isSuffixOf ")" clean && length (splitTopLevel ',' (T.drop 1 (T.dropEnd 1 clean))) > 1 ->
           let inner = T.drop 1 (T.dropEnd 1 clean)
-          in makeUnion (map parseTypeString (splitTopLevel ',' inner))
-      | clean `elem` ["int", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "int32", "int64", "uint", "uint32", "uint64", "number"] ->
-          TypePrimitive "number"
-      | clean `elem` ["float", "f32", "f64", "float32", "float64", "double"] ->
-          TypePrimitive "number"
-      | clean `elem` ["str", "string", "String", "Text"] ->
-          TypePrimitive "string"
-      | clean `elem` ["bool", "boolean", "Boolean"] ->
-          TypePrimitive "bool"
-      | clean `elem` ["void", "None", "()", "nil", "null", "undefined"] ->
-          TypePrimitive "void"
-      | clean `elem` ["any", "unknown", "interface{}", "Object", "object"] ->
-          TypePrimitive "any"
+          in TypeTuple (map parseTypeString (splitTopLevel ',' inner))
+      | Just prim <- normalizeScalarPrimitive clean ->
+          TypePrimitive prim
       | clean `elem` ["bytes", "[]byte", "Uint8Array", "byte[]"] ->
           TypeArray (TypePrimitive "byte")
       | T.isSuffixOf "[]" clean ->
@@ -175,6 +190,62 @@ parseTypeString raw =
           normalizeGenericConstruct base (map parseTypeString args)
       | otherwise ->
           TypePrimitive (compactTypeSpacing clean)
+  where
+    stripLeadingLifetime txt =
+      case T.uncons txt of
+        Just ('\'', xs) -> T.dropWhile (\c -> isAlphaNum c || c == '_') xs
+        _               -> txt
+
+normalizeScalarPrimitive :: Text -> Maybe Text
+normalizeScalarPrimitive = \case
+  "i8"      -> Just "i8"
+  "int8"    -> Just "i8"
+  "i16"     -> Just "i16"
+  "int16"   -> Just "i16"
+  "i32"     -> Just "i32"
+  "int32"   -> Just "i32"
+  "i64"     -> Just "i64"
+  "int64"   -> Just "i64"
+  "i128"    -> Just "i128"
+  "isize"   -> Just "isize"
+  "u8"      -> Just "u8"
+  "uint8"   -> Just "u8"
+  "u16"     -> Just "u16"
+  "uint16"  -> Just "u16"
+  "u32"     -> Just "u32"
+  "uint32"  -> Just "u32"
+  "u64"     -> Just "u64"
+  "uint64"  -> Just "u64"
+  "u128"    -> Just "u128"
+  "usize"   -> Just "usize"
+  "uint"    -> Just "uint"
+  "int"     -> Just "int"
+  "number"  -> Just "number"
+  "f32"     -> Just "f32"
+  "float32" -> Just "f32"
+  "f64"     -> Just "f64"
+  "float64" -> Just "f64"
+  "float"   -> Just "f64"
+  "double"  -> Just "f64"
+  "str"     -> Just "string"
+  "string"  -> Just "string"
+  "String"  -> Just "string"
+  "Text"    -> Just "string"
+  "bool"    -> Just "bool"
+  "boolean" -> Just "bool"
+  "Boolean" -> Just "bool"
+  "void"    -> Just "void"
+  "None"    -> Just "void"
+  "()"      -> Just "void"
+  "nil"     -> Just "void"
+  "null"    -> Just "void"
+  "undefined" -> Just "void"
+  "any"     -> Just "any"
+  "unknown" -> Just "any"
+  "interface{}" -> Just "any"
+  "Object"  -> Just "any"
+  "object"  -> Just "any"
+  _         -> Nothing
 
 -- | Strip redundant outer balanced parentheses wrapping an entire type expression,
 -- e.g. @"((string | number))"@ -> @"string | number"@, while preserving
@@ -299,13 +370,23 @@ normalizeGenericTypeParams rawHeaders =
           | (idx, (pName, _)) <- indexed
           ]
       constraintFields =
-        [ ("tparam_α" <> T.pack (show idx), substituteStructuralType substMap (parseTypeString c))
+        [ ("tparam_α" <> T.pack (show idx), substituteStructuralType substMap (parseTypeParamConstraint c))
         | (idx, (_, Just c)) <- indexed
         , let cleanC = T.strip c
         , not (T.null cleanC)
         , cleanC `notElem` ["any", "interface{}", "unknown", "object", "Object"]
         ]
   in (substMap, constraintFields)
+
+-- | Parse generic type parameter constraint bounds: in PEP 695 syntax (@[T: (int, float)]@),
+-- a parenthesized comma list is an unordered union of constraint types rather than an ordered tuple.
+parseTypeParamConstraint :: Text -> StructuralType
+parseTypeParamConstraint raw =
+  let clean = T.strip (normalizeLifetimes raw)
+  in if T.isPrefixOf "(" clean && T.isSuffixOf ")" clean
+          && length (splitTopLevel ',' (T.drop 1 (T.dropEnd 1 clean))) > 1
+       then makeUnion (map parseTypeString (splitTopLevel ',' (T.drop 1 (T.dropEnd 1 clean))))
+       else parseTypeString raw
 
 parseHeaderParams :: Text -> [(Text, Maybe Text)]
 parseHeaderParams header =
@@ -395,6 +476,12 @@ substituteStructuralType substMap = \case
     in TypeGeneric base' (map (substituteStructuralType substMap) args)
   TypeRecVar d ->
     TypeRecVar d
+  TypeRef mut inner ->
+    TypeRef mut (substituteStructuralType substMap inner)
+  TypePtr inner ->
+    TypePtr (substituteStructuralType substMap inner)
+  TypeTuple elems ->
+    TypeTuple (map (substituteStructuralType substMap) elems)
 
 applySubstToContract :: Map Text StructuralType -> [(Text, StructuralType)] -> InterfaceContract -> InterfaceContract
 applySubstToContract substMap extraFields contract
@@ -563,9 +650,57 @@ areStructurallyEqual :: InterfaceContract -> InterfaceContract -> Bool
 areStructurallyEqual c1 c2 =
   icMethods c1 == icMethods c2 && icFields c1 == icFields c2
 
--- | Evaluate whether sub-contract satisfies super-contract (structural subtyping).
+-- | Evaluate whether sub-contract satisfies super-contract (structural subtyping
+-- with contravariant parameters, covariant return/field types, and mutability safety).
 isSubtypeOf :: InterfaceContract -> InterfaceContract -> Bool
 isSubtypeOf subContract superContract =
-  let hasAllMethods = all (`elem` icMethods subContract) (icMethods superContract)
-      hasAllFields = all (`elem` icFields subContract) (icFields superContract)
+  let hasAllMethods = all (`satisfiesMethod` icMethods subContract) (icMethods superContract)
+      hasAllFields = all (`satisfiesField` icFields subContract) (icFields superContract)
   in hasAllMethods && hasAllFields
+  where
+    satisfiesMethod reqSub candidates =
+      any (\m -> isMethodSubtype m reqSub) candidates
+    satisfiesField (reqName, reqTy) candidates =
+      case lookup reqName candidates of
+        Nothing    -> False
+        Just subTy -> isStructuralSubtype subTy reqTy
+
+isMethodSubtype :: MethodContract -> MethodContract -> Bool
+isMethodSubtype subM superM =
+  mcName subM == mcName superM
+    && mcIsAsync subM == mcIsAsync superM
+    && length (mcParams subM) == length (mcParams superM)
+    && and (zipWith isStructuralSubtype (mcParams superM) (mcParams subM))
+    && isStructuralSubtype (mcReturn subM) (mcReturn superM)
+
+-- | Variance-aware structural subtyping check @sub <: super@.
+isStructuralSubtype :: StructuralType -> StructuralType -> Bool
+isStructuralSubtype sub super
+  | sub == super = True
+  | super == TypePrimitive "any" = True
+  | sub == TypePrimitive "never" = True
+  | TypeUnion alts <- super =
+      any (isStructuralSubtype sub) alts
+  | TypeIntersection reqs <- super =
+      all (isStructuralSubtype sub) reqs
+  | TypeIntersection parts <- sub =
+      any (`isStructuralSubtype` super) parts
+  | TypeUnion alts <- sub =
+      all (`isStructuralSubtype` super) alts
+  | otherwise = case (sub, super) of
+      (TypeRef Mut t1, TypeRef _ t2)     -> isStructuralSubtype t1 t2
+      (TypeRef Immut t1, TypeRef Immut t2) -> isStructuralSubtype t1 t2
+      (TypeRef Immut _, TypeRef Mut _)   -> False
+      (TypePtr t1, TypePtr t2)           -> isStructuralSubtype t1 t2
+      (TypeTuple ts1, TypeTuple ts2)     ->
+        length ts1 == length ts2 && and (zipWith isStructuralSubtype ts1 ts2)
+      (TypeArray a1, TypeArray a2)       -> isStructuralSubtype a1 a2
+      (TypeOptional o1, TypeOptional o2) -> isStructuralSubtype o1 o2
+      (t1, TypeOptional o2)              -> isStructuralSubtype t1 o2
+      (TypeFunction p1 r1, TypeFunction p2 r2) ->
+        length p1 == length p2
+          && and (zipWith isStructuralSubtype p2 p1)
+          && isStructuralSubtype r1 r2
+      (TypeRecord f1, TypeRecord f2) ->
+        all (\(k, ty2) -> maybe False (`isStructuralSubtype` ty2) (lookup k f1)) f2
+      _ -> False

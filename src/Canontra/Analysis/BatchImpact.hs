@@ -27,7 +27,6 @@ module Canontra.Analysis.BatchImpact
 import Control.DeepSeq (NFData)
 import Data.Aeson (FromJSON, ToJSON, encode)
 import qualified Data.ByteString.Lazy as BL
-import Data.List (nub, sort)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -131,8 +130,8 @@ computeBatchImpactSliceCSR deltas (csr, nodes) allRepoFiles =
           else reachabilityConeNodes (backwardReachabilityCone csr seedIndices)
 
       transitiveCallers =
-        sort $
-          nub
+        Set.toAscList $
+          Set.fromList
             [ callerPath
             | idx <- coneIndices
             , Just sym <- [lookupNode idx]
@@ -140,10 +139,10 @@ computeBatchImpactSliceCSR deltas (csr, nodes) allRepoFiles =
             , Set.notMember callerPath level3Set
             ]
 
-      activeSourceFiles = sort (nub (level2 ++ level3 ++ transitiveCallers))
+      activeSourceFiles = Set.toAscList (Set.fromList (level2 ++ level3 ++ transitiveCallers))
       directModifiedTests = filter isRepoTestFile (level2 ++ level3)
       matchedTests = findMatchingTests activeSourceFiles normRepoFiles
-      impactedTests = sort (nub (directModifiedTests ++ matchedTests))
+      impactedTests = Set.toAscList (Set.fromList (directModifiedTests ++ matchedTests))
 
       allRepoTests = filter isRepoTestFile normRepoFiles
       totalTests =
@@ -181,8 +180,8 @@ generateTestCommand impactedTests allRepoFiles =
              "pytest " <> T.unwords (map T.pack impactedTests)
          | any (== ".go") exts ->
              let pkgDirs =
-                   sort $
-                     nub
+                   Set.toAscList $
+                     Set.fromList
                        [ let d = normalizeImpactPath (takeDirectory tf)
                          in if d == "." || null d
                               then "./..."

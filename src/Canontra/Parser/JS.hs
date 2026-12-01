@@ -18,17 +18,28 @@ and JSX elements with lookahead disambiguation (BUG-07).
 -}
 module Canontra.Parser.JS
   ( parseJSSource
+  , parseJSByteString
   , JSToken (..)
   , tokenizeJS
+  , tokenizeJSByteString
   ) where
 
 import Control.DeepSeq (NFData)
-import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
+import qualified Data.ByteString as BS
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
+import qualified Data.ByteString.Unsafe as BSU
+import Data.Set (Set)
+import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Read as TR
+import Data.Word (Word8)
 import GHC.Generics (Generic)
 
+import Canontra.Canonical.FastScan (ScanResult (..))
+import Canontra.Canonical.SIMDScan (scanSourceSIMD)
 import Canontra.Canonical.Unicode (canonicalizeText)
 import Canontra.IR.Declaration
 import Canontra.IR.Dependency
@@ -38,14 +49,20 @@ import Canontra.Types (ParseError (..))
 
 parseJSSource :: FilePath -> Text -> Either ParseError Program
 parseJSSource filePath input =
-  let cleanInput = canonicalizeText input
-      tokens = tokenizeJS cleanInput
+  parseJSByteString filePath (TE.encodeUtf8 input)
+
+-- | Parse raw JS/TS UTF-8/ASCII ByteString directly using 256-bit SIMD pre-classification
+-- and zero-copy byte-slice tokenization.
+parseJSByteString :: FilePath -> BS.ByteString -> Either ParseError Program
+parseJSByteString filePath rawBytes =
+  let tokens = tokenizeJSByteString rawBytes
   in case parseTopLevel filePath tokens of
       Left err -> Left err
       Right (decls, imps, stmts) ->
-        let isTS = T.isSuffixOf ".ts" (T.pack filePath) || T.isSuffixOf ".tsx" (T.pack filePath)
+        let fpText = T.pack filePath
+            isTS = T.isSuffixOf ".ts" fpText || T.isSuffixOf ".tsx" fpText
             lang = if isTS then "typescript" else "javascript"
-            modul = Module (T.pack filePath) imps decls stmts
+            modul = Module fpText imps decls stmts
         in Right (Program [modul] lang)
 
 data JSToken
@@ -60,78 +77,206 @@ data JSToken
   deriving anyclass (NFData)
 
 tokenizeJS :: Text -> [JSToken]
-tokenizeJS text = go Nothing text
+tokenizeJS = tokenizeJSByteString . TE.encodeUtf8
+
+{-# INLINE sliceText #-}
+sliceText :: BS.ByteString -> Int -> Int -> Text
+sliceText bs start len = TE.decodeUtf8Lenient (BS.take len (BS.drop start bs))
+
+{-# INLINE isSpaceW8 #-}
+isSpaceW8 :: Word8 -> Bool
+isSpaceW8 w = w == 0x20 || w == 0x0A || w == 0x0D || w == 0x09 || w == 0x0C || w == 0x0B
+
+{-# INLINE isAlphaW8 #-}
+isAlphaW8 :: Word8 -> Bool
+isAlphaW8 w = (w >= 0x61 && w <= 0x7A) || (w >= 0x41 && w <= 0x5A)
+
+{-# INLINE isDigitW8 #-}
+isDigitW8 :: Word8 -> Bool
+isDigitW8 w = w >= 0x30 && w <= 0x39
+
+{-# INLINE isJSIdentStartW8 #-}
+isJSIdentStartW8 :: Word8 -> Bool
+isJSIdentStartW8 w = isAlphaW8 w || w == 0x5F || w == 0x24 || w >= 0x80 -- '_' or '$'
+
+{-# INLINE isJSIdentContW8 #-}
+isJSIdentContW8 :: Word8 -> Bool
+isJSIdentContW8 w = isJSIdentStartW8 w || isDigitW8 w
+
+{-# INLINE isJSSingleSymW8 #-}
+isJSSingleSymW8 :: Word8 -> Bool
+isJSSingleSymW8 w = case w of
+  0x7B -> True -- {
+  0x7D -> True -- }
+  0x28 -> True -- (
+  0x29 -> True -- )
+  0x5B -> True -- [
+  0x5D -> True -- ]
+  0x3B -> True -- ;
+  0x2C -> True -- ,
+  0x3F -> True -- ?
+  0x3A -> True -- :
+  0x2E -> True -- .
+  0x7E -> True -- ~
+  _    -> False
+
+{-# INLINE isJSMultiSymW8 #-}
+isJSMultiSymW8 :: Word8 -> Bool
+isJSMultiSymW8 w = case w of
+  0x3D -> True -- =
+  0x2B -> True -- +
+  0x2D -> True -- -
+  0x2A -> True -- *
+  0x25 -> True -- %
+  0x26 -> True -- &
+  0x7C -> True -- |
+  0x5E -> True -- ^
+  0x21 -> True -- !
+  0x3C -> True -- <
+  0x3E -> True -- >
+  0x40 -> True -- @
+  _    -> False
+
+{-# INLINE isRegexFlagW8 #-}
+isRegexFlagW8 :: Word8 -> Bool
+isRegexFlagW8 w = case w of
+  0x67 -> True -- g
+  0x69 -> True -- i
+  0x6D -> True -- m
+  0x73 -> True -- s
+  0x75 -> True -- u
+  0x79 -> True -- y
+  0x76 -> True -- v
+  0x64 -> True -- d
+  _    -> False
+
+{-# INLINE isRegexFollowerW8 #-}
+isRegexFollowerW8 :: Word8 -> Bool
+isRegexFollowerW8 w = case w of
+  0x2E -> True -- .
+  0x3B -> True -- ;
+  0x2C -> True -- ,
+  0x29 -> True -- )
+  0x5D -> True -- ]
+  0x7D -> True -- }
+  0x0A -> True -- \n
+  _    -> False
+
+-- | ByteString-native JS/TS/JSX tokenizer using 256-bit SIMD pre-classification
+-- and zero-copy slice extraction.
+tokenizeJSByteString :: BS.ByteString -> [JSToken]
+tokenizeJSByteString rawBytes = go Nothing 0
   where
-    go _ t | T.null t = []
-    go prevTok t =
-      let c = T.head t
-          cs = T.tail t
-      in case c of
-        _ | isSpace c ->
-            let (spaces, rest) = T.span isSpace t
-            in if shouldInsertASI prevTok spaces
-               then TokSymbol ";" : go (Just (TokSymbol ";")) rest
-               else go prevTok rest
-        '/' | T.isPrefixOf "/" cs ->
-            go prevTok (T.drop 1 (T.dropWhile (/= '\n') cs))
-        '/' | T.isPrefixOf "*" cs ->
-            skipBlockComment prevTok (T.drop 1 cs)
-        '/' ->
-            if isDivideOp prevTok cs
-            then
-              if T.isPrefixOf "=" cs
-              then TokSymbol "/=" : go (Just (TokSymbol "/=")) (T.drop 1 cs)
-              else TokSymbol "/" : go (Just (TokSymbol "/")) cs
-            else
-              case scanRegex cs of
-                Just (pattern, flags, rest) ->
-                  let regexTok = TokStr ("/" <> pattern <> "/" <> flags)
-                  in regexTok : go (Just regexTok) rest
-                Nothing ->
-                  TokSymbol "/" : go (Just (TokSymbol "/")) cs
-        '"' ->
-            let (s, rest) = parseQuotedString '"' cs
-                tok = TokStr s
-            in tok : go (Just tok) rest
-        '\'' ->
-            let (s, rest) = parseQuotedString '\'' cs
-                tok = TokStr s
-            in tok : go (Just tok) rest
-        '`' ->
-            let (s, rest) = parseQuotedString '`' cs
-                tok = TokStr s
-            in tok : go (Just tok) rest
-        _ | isAlpha c || c == '_' || c == '$' ->
-            let (ident, rest) = T.span (\x -> isAlphaNum x || x == '_' || x == '$') t
-                tok = if isJSKeyword ident then TokKw ident else TokIdent ident
-            in tok : go (Just tok) rest
-        _ | isDigit c ->
-            let (numStr, rest) = T.span (\x -> isDigit x || x == '.' || x == 'e' || x == 'E') t
-                tok = if '.' `elem` T.unpack numStr
-                      then case TR.double numStr of
+    !bs = case scanSourceSIMD rawBytes of
+      PureAsciiUnix      -> rawBytes
+      ContainsCRLF       -> BS.filter (/= 0x0D) rawBytes
+      RequiresUnicodeNFC -> TE.encodeUtf8 (canonicalizeText (TE.decodeUtf8Lenient rawBytes))
+    !len = BS.length bs
+
+    {-# INLINE at #-}
+    at !i = BSU.unsafeIndex bs i
+
+    go !prevTok !i
+      | i >= len = []
+      | otherwise =
+          let !w = at i
+          in case w of
+            _ | isSpaceW8 w ->
+                let !(end, hasNL) = skipSpacesTrackNL (i + 1) (w == 0x0A)
+                in if hasNL && shouldInsertASI prevTok
+                     then TokSymbol ";" : go (Just (TokSymbol ";")) end
+                     else go prevTok end
+            0x2F | i + 1 < len && at (i + 1) == 0x2F -> -- //
+                go prevTok (skipLineComment (i + 2))
+            0x2F | i + 1 < len && at (i + 1) == 0x2A -> -- /*
+                go prevTok (skipBlockComment (i + 2))
+            0x2F -> -- '/' (division or regex literal)
+                let !afterSlash = i + 1
+                in if isDivideOp prevTok afterSlash
+                     then if afterSlash < len && at afterSlash == 0x3D
+                            then let !tok = TokSymbol "/="
+                                 in tok : go (Just tok) (afterSlash + 1)
+                            else let !tok = TokSymbol "/"
+                                 in tok : go (Just tok) afterSlash
+                     else case scanRegexBS afterSlash of
+                            Just (pattern, flags, nextIdx) ->
+                              let !regexTok = TokStr ("/" <> pattern <> "/" <> flags)
+                              in regexTok : go (Just regexTok) nextIdx
+                            Nothing ->
+                              let !tok = TokSymbol "/"
+                              in tok : go (Just tok) afterSlash
+            0x22 -> -- '"'
+                let !(s, nextIdx) = scanEscapedString 0x22 (i + 1)
+                    !tok = TokStr s
+                in tok : go (Just tok) nextIdx
+            0x27 -> -- '\''
+                let !(s, nextIdx) = scanEscapedString 0x27 (i + 1)
+                    !tok = TokStr s
+                in tok : go (Just tok) nextIdx
+            0x60 -> -- '`'
+                let !(s, nextIdx) = scanEscapedString 0x60 (i + 1)
+                    !tok = TokStr s
+                in tok : go (Just tok) nextIdx
+            _ | isJSIdentStartW8 w ->
+                let !end = scanWhile isJSIdentContW8 (i + 1)
+                    !ident = sliceText bs i (end - i)
+                    !tok = if isJSKeyword ident then TokKw ident else TokIdent ident
+                in tok : go (Just tok) end
+            _ | isDigitW8 w ->
+                let !(end, hasDot) = scanNumber (i + 1) False
+                    !numText = sliceText bs i (end - i)
+                    !tok = if hasDot
+                      then case TR.double numText of
                              Right (d, _) -> TokFloat d
                              Left _       -> TokFloat 0.0
-                      else case TR.decimal numStr of
+                      else case TR.decimal numText of
                              Right (n, _) -> TokNum n
                              Left _       -> TokNum 0
-            in tok : go (Just tok) rest
-        _ | c `elem` ("{}()[];,?:.~" :: String) ->
-            let tok = TokSymbol (T.singleton c)
-            in tok : go (Just tok) cs
-        _ | c `elem` ("=+-*%&|^!<>@" :: String) ->
-            let (sym, rest) = T.span (`elem` ("=+-*%&|^!<>@" :: String)) t
-                tok = TokSymbol sym
-            in tok : go (Just tok) rest
-        _ -> go prevTok cs
+                in tok : go (Just tok) end
+            _ | isJSSingleSymW8 w ->
+                let !tok = TokSymbol (sliceText bs i 1)
+                in tok : go (Just tok) (i + 1)
+            _ | isJSMultiSymW8 w ->
+                let !end = scanWhile isJSMultiSymW8 (i + 1)
+                    !tok = TokSymbol (sliceText bs i (end - i))
+                in tok : go (Just tok) end
+            _ -> go prevTok (i + 1)
 
-    skipBlockComment _ t | T.null t = []
-    skipBlockComment prevTok t
-      | T.isPrefixOf "*/" t = go prevTok (T.drop 2 t)
-      | otherwise = skipBlockComment prevTok (T.tail t)
+    skipSpacesTrackNL !k !hasNL
+      | k >= len = (k, hasNL)
+      | otherwise =
+          let !b = at k
+          in if isSpaceW8 b
+               then skipSpacesTrackNL (k + 1) (hasNL || b == 0x0A)
+               else (k, hasNL)
 
-    shouldInsertASI (Just (TokKw kw)) spaces
-      | kw `elem` ["return", "throw", "break", "continue", "yield"] && '\n' `elem` T.unpack spaces = True
-    shouldInsertASI _ _ = False
+    skipLineComment !k
+      | k < len && at k /= 0x0A = skipLineComment (k + 1)
+      | k < len = k + 1
+      | otherwise = len
+
+    skipBlockComment !k
+      | k + 1 < len && at k == 0x2A && at (k + 1) == 0x2F = k + 2
+      | k < len = skipBlockComment (k + 1)
+      | otherwise = len
+
+    scanWhile p !k
+      | k < len && p (at k) = scanWhile p (k + 1)
+      | otherwise = k
+
+    scanNumber !k !hasDot
+      | k >= len = (k, hasDot)
+      | otherwise =
+          let !b = at k
+          in if isDigitW8 b || b == 0x65 || b == 0x45
+               then scanNumber (k + 1) hasDot
+               else if b == 0x2E
+                 then scanNumber (k + 1) True
+                 else (k, hasDot)
+
+    shouldInsertASI (Just (TokKw kw)) =
+      kw == "return" || kw == "throw" || kw == "break" || kw == "continue" || kw == "yield"
+    shouldInsertASI _ = False
 
     isDivideOp (Just (TokIdent _)) _    = True
     isDivideOp (Just (TokNum _)) _      = True
@@ -139,75 +284,93 @@ tokenizeJS text = go Nothing text
     isDivideOp (Just (TokStr _)) _      = True
     isDivideOp (Just (TokSymbol ")")) _ = True
     isDivideOp (Just (TokSymbol "]")) _ = True
-    isDivideOp (Just (TokSymbol "}")) nextRest = not (looksLikeRegex nextRest)
+    isDivideOp (Just (TokSymbol "}")) nextIdx = not (looksLikeRegexBS nextIdx)
     isDivideOp _ _                      = False
 
-    looksLikeRegex t
-      | T.null t = False
+    looksLikeRegexBS !startIdx
+      | startIdx >= len = False
       | otherwise =
-          case scanRegex t of
+          case scanRegexBounds startIdx of
             Nothing -> False
-            Just (pat, flags, rest) ->
-              not (T.null pat)
-              && case T.uncons pat of
-                   Just (firstCh, _) -> firstCh /= ' ' && firstCh /= '\t' && firstCh /= '*' && firstCh /= '='
-                   Nothing           -> False
-              && (T.null flags || all (`elem` ("gimsuyvd" :: String)) (T.unpack flags))
-              && case T.uncons (T.dropWhile isSpace rest) of
-                   Just (nextCh, _) -> nextCh `elem` (".;,)]}\n" :: String)
-                   Nothing          -> True
+            Just (patLen, flagStart, flagEnd, restIdx) ->
+              if patLen <= 0
+                then False
+                else
+                  let !firstB = at startIdx
+                      !flagsValid = allBytes isRegexFlagW8 flagStart flagEnd
+                      !nextNonSpace = scanWhile isSpaceW8 restIdx
+                      !validFollow = nextNonSpace >= len || isRegexFollowerW8 (at nextNonSpace)
+                  in firstB /= 0x20 && firstB /= 0x09 && firstB /= 0x2A && firstB /= 0x3D
+                       && flagsValid && validFollow
 
-    scanRegex t =
-      case scanPattern False False t "" of
-        Just (pat, afterSlash) ->
-          let (flags, rest) = T.span isAlpha afterSlash
-          in Just (pat, flags, rest)
-        Nothing -> Nothing
+    allBytes p !a !b
+      | a >= b = True
+      | p (at a) = allBytes p (a + 1) b
+      | otherwise = False
+
+    scanRegexBS !startIdx = case scanRegexBounds startIdx of
+      Nothing -> Nothing
+      Just (patLen, flagStart, flagEnd, restIdx) ->
+        let !pat = sliceText bs startIdx patLen
+            !flags = sliceText bs flagStart (flagEnd - flagStart)
+        in Just (pat, flags, restIdx)
+
+    scanRegexBounds !startIdx = scanPat False False startIdx
       where
-        scanPattern _ _ txt _ | T.null txt = Nothing
-        scanPattern inCharClass escaped txt acc =
-          let ch = T.head txt
-              rst = T.tail txt
-          in if escaped
-             then scanPattern inCharClass False rst (acc `T.snoc` '\\' `T.snoc` ch)
-             else case ch of
-               '\\' -> scanPattern inCharClass True rst acc
-               '['  -> scanPattern True False rst (acc `T.snoc` ch)
-               ']'  -> scanPattern False False rst (acc `T.snoc` ch)
-               '/'  | not inCharClass -> Just (acc, rst)
-               '\n' -> Nothing
-               _    -> scanPattern inCharClass False rst (acc `T.snoc` ch)
+        scanPat !inCC !esc !k
+          | k >= len = Nothing
+          | otherwise =
+              let !b = at k
+              in if esc
+                   then scanPat inCC False (k + 1)
+                   else case b of
+                     0x5C -> scanPat inCC True (k + 1) -- '\\'
+                     0x5B -> scanPat True False (k + 1) -- '['
+                     0x5D -> scanPat False False (k + 1) -- ']'
+                     0x2F | not inCC -> -- '/'
+                       let !flagStart = k + 1
+                           !flagEnd = scanWhile isAlphaW8 flagStart
+                       in Just (k - startIdx, flagStart, flagEnd, flagEnd)
+                     0x0A -> Nothing
+                     _    -> scanPat inCC False (k + 1)
 
-    parseQuotedString q t =
-      let (body, rest) = parseQuotedBody q t ""
-      in (body, rest)
+    scanEscapedString !q !start = fastLoop start
+      where
+        fastLoop !k
+          | k >= len = (sliceText bs start (len - start), len)
+          | otherwise =
+              let !b = at k
+              in if b == q
+                   then (sliceText bs start (k - start), k + 1)
+                   else if b == 0x5C
+                     then slowLoop k (BB.byteString (BS.take (k - start) (BS.drop start bs)))
+                     else fastLoop (k + 1)
 
-    parseQuotedBody _ t acc | T.null t = (acc, "")
-    parseQuotedBody q t acc =
-      let c = T.head t
-          cs = T.tail t
-      in if c == q
-         then (acc, cs)
-         else if c == '\\' && not (T.null cs)
-              then let esc = case T.head cs of
-                         'n' -> '\n'
-                         't' -> '\t'
-                         'r' -> '\r'
-                         '\\' -> '\\'
-                         '\'' -> '\''
-                         '"' -> '"'
-                         '`' -> '`'
-                         other -> other
-                    in parseQuotedBody q (T.tail cs) (acc `T.snoc` esc)
-              else parseQuotedBody q cs (acc `T.snoc` c)
+        slowLoop !k !acc
+          | k >= len = (TE.decodeUtf8Lenient (BL.toStrict (BB.toLazyByteString acc)), len)
+          | otherwise =
+              let !b = at k
+              in if b == q
+                   then (TE.decodeUtf8Lenient (BL.toStrict (BB.toLazyByteString acc)), k + 1)
+                   else if b == 0x5C && k + 1 < len
+                     then let !escByte = case at (k + 1) of
+                                0x6E -> 0x0A
+                                0x74 -> 0x09
+                                0x72 -> 0x0D
+                                other -> other
+                          in slowLoop (k + 2) (acc <> BB.word8 escByte)
+                     else slowLoop (k + 1) (acc <> BB.word8 b)
 
-isJSKeyword :: Text -> Bool
-isJSKeyword kw = kw `elem`
+jsKeywordSet :: Set Text
+jsKeywordSet = Set.fromList
   [ "function", "async", "class", "interface", "type", "enum", "const", "let", "var"
   , "import", "from", "export", "default", "return", "if", "else", "while", "for"
   , "of", "in", "switch", "case", "try", "catch", "finally", "throw", "break", "continue"
   , "new", "this", "super", "extends", "implements", "static", "await", "yield", "using"
   ]
+
+isJSKeyword :: Text -> Bool
+isJSKeyword kw = Set.member kw jsKeywordSet
 
 parseTopLevel :: FilePath -> [JSToken] -> Either ParseError ([Declaration], [ImportDecl], [Stmt])
 parseTopLevel _ tokens =
@@ -222,6 +385,17 @@ extractDeclsAndStmts tokens = case tokens of
     let (impDecl, afterImp) = parseImportItem rest
         (d, i, s) = extractDeclsAndStmts afterImp
     in (d, maybe [] pure impDecl ++ i, s)
+
+  -- export * from 'mod' / export { a, b as c } from 'mod' (barrel re-exports)
+  TokKw "export" : TokSymbol "*" : TokKw "from" : TokStr modPath : rest ->
+    let afterSemi = dropWhile (\tok -> tok == TokSymbol ";") rest
+        (d, i, s) = extractDeclsAndStmts afterSemi
+    in (d, ImportFrom modPath ImportAll : i, s)
+
+  TokKw "export" : TokSymbol "{" : rest
+    | Just (syms, modPath, afterExp) <- parseReExportClause rest ->
+        let (d, i, s) = extractDeclsAndStmts afterExp
+        in (d, ImportFrom modPath (ImportSymbols syms) : i, s)
 
   -- export ...
   TokKw "export" : rest ->
@@ -295,15 +469,59 @@ extractDeclsAndStmts tokens = case tokens of
     in (d, i, maybe [] pure stmt ++ s)
 
 parseImportItem :: [JSToken] -> (Maybe ImportDecl, [JSToken])
+parseImportItem (TokStr modPath : rest) =
+  (Just (ImportModule modPath Nothing), dropWhile (\tok -> tok == TokSymbol ";") rest)
 parseImportItem tokens =
-  let fromPart = dropWhile (\tok -> tok /= TokKw "from") tokens
-  in case fromPart of
+  let (clauseToks, afterClause) = span (\tok -> tok /= TokKw "from" && tok /= TokSymbol ";") tokens
+  in case afterClause of
     TokKw "from" : TokStr modPath : rest ->
       let afterSemi = dropWhile (\tok -> tok == TokSymbol ";") rest
-      in (Just (ImportModule modPath Nothing), afterSemi)
+      in (Just (clauseToImport clauseToks modPath), afterSemi)
     _ ->
       let rest = dropWhile (\tok -> tok /= TokSymbol ";") tokens
       in (Nothing, if null rest then [] else tail rest)
+  where
+    clauseToImport toks modPath = case toks of
+      [TokSymbol "*", TokIdent "as", TokIdent alias] ->
+        ImportModule modPath (Just alias)
+      [TokIdent defName] ->
+        ImportModule modPath (Just defName)
+      _ ->
+        case span (\t -> t /= TokSymbol "{") toks of
+          (prefix, TokSymbol "{" : inner) ->
+            let (braceToks, _) = span (\t -> t /= TokSymbol "}") inner
+                named = parseImportSpecifiers braceToks
+                defPair = case prefix of
+                  (TokIdent defName : _) -> [("default", Just defName)]
+                  _                      -> []
+                allSyms = defPair ++ named
+            in if null allSyms
+                 then ImportModule modPath Nothing
+                 else ImportFrom modPath (ImportSymbols allSyms)
+          _ -> ImportModule modPath Nothing
+
+parseReExportClause :: [JSToken] -> Maybe ([(Text, Maybe Text)], Text, [JSToken])
+parseReExportClause toks =
+  let (innerToks, afterBrace) = span (\t -> t /= TokSymbol "}") toks
+  in case afterBrace of
+    TokSymbol "}" : TokKw "from" : TokStr modPath : rest ->
+      let syms = parseImportSpecifiers innerToks
+          afterSemi = dropWhile (\t -> t == TokSymbol ";") rest
+      in if null syms then Nothing else Just (syms, modPath, afterSemi)
+    _ -> Nothing
+
+parseImportSpecifiers :: [JSToken] -> [(Text, Maybe Text)]
+parseImportSpecifiers [] = []
+parseImportSpecifiers (TokIdent orig : TokIdent "as" : TokIdent alias : rest) =
+  (orig, Just alias) : parseImportSpecifiers (dropWhile (\t -> t == TokSymbol ",") rest)
+parseImportSpecifiers (TokIdent orig : TokKw "default" : rest) =
+  (orig, Just "default") : parseImportSpecifiers (dropWhile (\t -> t == TokSymbol ",") rest)
+parseImportSpecifiers (TokKw "default" : TokIdent "as" : TokIdent alias : rest) =
+  ("default", Just alias) : parseImportSpecifiers (dropWhile (\t -> t == TokSymbol ",") rest)
+parseImportSpecifiers (TokIdent orig : rest) =
+  (orig, Nothing) : parseImportSpecifiers (dropWhile (\t -> t == TokSymbol ",") rest)
+parseImportSpecifiers (_ : rest) =
+  parseImportSpecifiers rest
 
 parseFunctionBody :: Text -> Bool -> [JSToken] -> (Function, [JSToken])
 parseFunctionBody name isAsync tokens =
@@ -447,6 +665,11 @@ parseBodyStmts (TokKw "await" : TokKw "using" : TokIdent name : TokSymbol "=" : 
       afterSemi = dropWhile (\t -> t == TokSymbol ";") afterExpr
       remStmts = parseBodyStmts afterSemi
   in [StmtAsyncWith [(expr, Just (ExprId name))] remStmts]
+parseBodyStmts (TokKw kw : TokIdent name : TokSymbol "=" : rest)
+  | kw == "const" || kw == "let" || kw == "var" =
+      let (expr, afterExpr) = parseSimpleExpr rest
+          afterSemi = dropWhile (\t -> t == TokSymbol ";") afterExpr
+      in StmtAnnAssign (ExprId name) (ExprId kw) (Just expr) : parseBodyStmts afterSemi
 parseBodyStmts (TokKw "return" : TokSymbol ";" : rest) =
   StmtReturn Nothing : parseBodyStmts rest
 parseBodyStmts (TokKw "return" : rest) =

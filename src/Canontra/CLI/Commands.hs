@@ -3,17 +3,19 @@
 
 {- |
 Module      : Canontra.CLI.Commands
-Description : Command-line argument parsing and command dispatch for v0.3.0.
+Description : Command-line argument parsing and command dispatch for v0.4.0.
 
 This module provides the entrypoint parser for all canontra CLI operations,
 dispatching commands for polyglot multi-tier fingerprinting (including stdin streaming),
 invariant comparison, fine-grained structural diff diagnostics, graph inspections,
 determinism verification, repository manifest generation, incremental caching,
-cache maintenance (info, verify, clean, prune), machine interchange exports (SARIF, DOT),
+cache maintenance (info, verify, clean, prune), stateless AI harness semantic
+sub-versioning (@canontra snap@), machine interchange exports (SARIF, DOT),
 shell autocompletions (bash, zsh, fish, powershell), and git history evolution tracking.
 -}
 module Canontra.CLI.Commands
   ( Command (..)
+  , SnapAction (..)
   , OutputFormat (..)
   , ExportFormat (..)
   , runCLI
@@ -28,7 +30,6 @@ import qualified Data.Aeson.Encode.Pretty as AesonPretty
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
 import qualified Data.ByteString.Lazy.Char8 as LBSC
-import Data.List (nub, sort)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified Data.Text as T
@@ -69,6 +70,31 @@ import Canontra.Export.Graph (exportCallGraphDOT, exportCFGDOT, exportDFGDOT)
 import Canontra.Export.SARIF (exportDiffSARIF, renderSARIF)
 import Canontra.Fingerprint.Bundle (computeBundle, computeManifest)
 import Canontra.Fingerprint.Dependency (extractRichDependencyGraph)
+import Canontra.Harness.Guard
+  ( formatSnapGuard
+  , formatSnapGuardJson
+  , parseGuardTiers
+  , sgrPassed
+  , snapGuard
+  )
+import Canontra.Harness.SubVersion
+  ( formatSnapDiff
+  , formatSnapDiffJson
+  , formatSnapGC
+  , formatSnapGCJson
+  , formatSnapLog
+  , formatSnapLogJson
+  , formatSnapManifest
+  , formatSnapManifestJson
+  , formatSnapRewind
+  , formatSnapRewindJson
+  , snapDiff
+  , snapGC
+  , snapInit
+  , snapLog
+  , snapMark
+  , snapRewind
+  )
 import Canontra.IR.Program (Program)
 import Canontra.Normalize.Rules (engineName, engineVersion)
 import Canontra.Parser.Polyglot (parsePolyglotSource)
@@ -86,6 +112,17 @@ data OutputFormat = FormatHuman | FormatJSON | FormatHash
 data ExportFormat = ExportSARIF | ExportDOT
   deriving stock (Eq, Show)
 
+-- | Subcommands for the stateless AI harness semantic sub-versioning engine (@canontra snap@).
+data SnapAction
+  = SnapInit
+  | SnapMark !(Maybe T.Text) !(Maybe T.Text) !Bool
+  | SnapDiff !T.Text !T.Text !Bool
+  | SnapGuard !T.Text !T.Text ![T.Text]
+  | SnapRewind !T.Text ![FilePath] !Bool
+  | SnapLog !Int
+  | SnapGC !Int
+  deriving stock (Eq, Show)
+
 data Command
   = CmdFingerprint FilePath (Maybe String) OutputFormat
   | CmdCompare FilePath FilePath Bool Bool
@@ -100,6 +137,7 @@ data Command
   | CmdEvolution String String Bool
   | CmdWatch FilePath Int Int Bool -- path, debounceMs, pollMs, verbose
   | CmdCache CacheAction FilePath Bool
+  | CmdSnap SnapAction FilePath Bool
   | CmdExport FilePath ExportFormat (Maybe FilePath) (Maybe FilePath) (Maybe String)
   | CmdCompletions ShellType
   | CmdVersion
@@ -311,6 +349,10 @@ executeCommand cmd = case cmd of
     d <- validateSafePath dir
     runCacheCommand cAct d asJson
 
+  CmdSnap sAct dir asJson -> do
+    d <- validateSafePath dir
+    runSnapCommand sAct d asJson
+
   CmdExport path fmt mOut mBase mGraph -> do
     runExport path fmt mOut mBase mGraph
 
@@ -490,6 +532,81 @@ runRepository path asJson useCache = do
         then LBSC.putStrLn (AesonPretty.encodePretty manifest)
         else TIO.putStrLn (formatRepositoryManifest manifest)
 
+runSnapCommand :: SnapAction -> FilePath -> Bool -> IO ()
+runSnapCommand snapAct repoDir asJson = case snapAct of
+  SnapInit -> do
+    res <- snapInit repoDir
+    case res of
+      Left err  -> outputIOError err
+      Right man -> do
+        if asJson
+          then LBSC.putStrLn (formatSnapManifestJson man)
+          else TIO.putStrLn (formatSnapManifest False man)
+        exitSuccess
+
+  SnapMark mLabel mAgent skipNoop -> do
+    res <- snapMark repoDir mLabel mAgent skipNoop
+    case res of
+      Left err -> outputIOError err
+      Right (man, noop) -> do
+        if asJson
+          then LBSC.putStrLn (formatSnapManifestJson man)
+          else TIO.putStrLn (formatSnapManifest noop man)
+        exitSuccess
+
+  SnapDiff refA refB compact -> do
+    res <- snapDiff repoDir refA refB compact
+    case res of
+      Left err  -> outputIOError err
+      Right rep -> do
+        if asJson
+          then LBSC.putStrLn (formatSnapDiffJson compact rep)
+          else TIO.putStrLn (formatSnapDiff compact rep)
+        exitSuccess
+
+  SnapGuard againstRef forbidRaw allowGlobs ->
+    case parseGuardTiers forbidRaw of
+      Left err -> outputIOError err
+      Right tiers -> do
+        res <- snapGuard repoDir againstRef tiers allowGlobs
+        case res of
+          Left err -> outputIOError err
+          Right rep -> do
+            if asJson
+              then LBSC.putStrLn (formatSnapGuardJson rep)
+              else TIO.putStrLn (formatSnapGuard rep)
+            if sgrPassed rep then exitSuccess else exitWith (ExitFailure 1)
+
+  SnapRewind targetRef files dryRun -> do
+    res <- snapRewind repoDir targetRef files dryRun
+    case res of
+      Left err -> outputIOError err
+      Right rep -> do
+        if asJson
+          then LBSC.putStrLn (formatSnapRewindJson rep)
+          else TIO.putStrLn (formatSnapRewind rep)
+        exitSuccess
+
+  SnapLog limitN -> do
+    res <- snapLog repoDir limitN
+    case res of
+      Left err -> outputIOError err
+      Right (mHead, entries) -> do
+        if asJson
+          then LBSC.putStrLn (formatSnapLogJson mHead entries)
+          else TIO.putStrLn (formatSnapLog mHead entries)
+        exitSuccess
+
+  SnapGC keepLast -> do
+    res <- snapGC repoDir keepLast
+    case res of
+      Left err -> outputIOError err
+      Right rep -> do
+        if asJson
+          then LBSC.putStrLn (formatSnapGCJson rep)
+          else TIO.putStrLn (formatSnapGC rep)
+        exitSuccess
+
 loadRepoPrograms :: FilePath -> [FilePath] -> IO [(FilePath, Program)]
 loadRepoPrograms repoDir fullPaths = do
   results <- forM fullPaths $ \full -> do
@@ -573,7 +690,7 @@ runBatchImpact prBaseRef repoDir asJson = do
         then outputIOError ("Failed to diff against PR base '" ++ prBaseRef ++ "': " ++ stderrStr)
         else do
           let rawChanged = filter (not . null) (lines stdoutStr)
-              changedFiles = sort (nub [normalizePathPosix f | f <- rawChanged, isSupportedPolyglotExt f])
+              changedFiles = Set.toAscList (Set.fromList [normalizePathPosix f | f <- rawChanged, isSupportedPolyglotExt f])
           deltas <- forM changedFiles $ \relPath -> do
             let fullPath = repoDir </> relPath
             newExists <- doesFileExist fullPath
@@ -647,7 +764,7 @@ runSlice symbolQuery repoDir asJson = do
               exitWith (ExitFailure 1)
         else do
           let targetSym = head candidateMatches
-              directCallers = sort (nub [wceCaller e | e <- wcgEdges wcg, wceCallee e == targetSym])
+              directCallers = Set.toAscList (Set.fromList [wceCaller e | e <- wcgEdges wcg, wceCallee e == targetSym])
               invAdj = Map.fromListWith (++) [(wceCallee e, [wceCaller e]) | e <- wcgEdges wcg]
               bfs [] _ acc = acc
               bfs (curr:queue) visited acc
@@ -657,10 +774,10 @@ runSlice symbolQuery repoDir asJson = do
                         newVisited = Set.insert curr visited
                         newAcc = if curr /= targetSym then curr : acc else acc
                     in bfs (queue ++ callers) newVisited newAcc
-              transitiveCallers = sort (nub (bfs [targetSym] Set.empty []))
-              impactedFiles = sort (nub (map (normalizePathPosix . symFilePath) (directCallers ++ transitiveCallers)))
+              transitiveCallers = Set.toAscList (Set.fromList (bfs [targetSym] Set.empty []))
+              impactedFiles = Set.toAscList (Set.fromList (map (normalizePathPosix . symFilePath) (directCallers ++ transitiveCallers)))
               impactedTests = findMatchingTests (normalizePathPosix (symFilePath targetSym) : impactedFiles) normAllFiles
-              callees = sort (nub [wceCallee e | e <- wcgEdges wcg, wceCaller e == targetSym])
+              callees = Set.toAscList (Set.fromList [wceCallee e | e <- wcgEdges wcg, wceCaller e == targetSym])
 
           if asJson
             then do
@@ -733,8 +850,8 @@ runSlice symbolQuery repoDir asJson = do
 cliParserInfo :: ParserInfo Command
 cliParserInfo = info (parseCLIArgs <**> helper)
   ( fullDesc
-  <> progDesc "canontra - High-Throughput Polyglot Deterministic Program Fingerprinting & Deep Semantic Graph Engine"
-  <> header "canontra v0.3.0"
+  <> progDesc "canontra - Ultra-Low-Latency Polyglot Deterministic Program Fingerprinting & Deep Semantic Graph Engine"
+  <> header ("canontra v" ++ T.unpack engineVersion)
   )
 
 parseCLIArgs :: Parser Command
@@ -755,6 +872,7 @@ parseCLIArgs =
     <> command "commit"      (info (parseCommit <**> helper) (progDesc "Fingerprint repository at a git commit"))
     <> command "evolution"   (info (parseEvolution <**> helper) (progDesc "Compare repository evolution across two git revisions"))
     <> command "cache"       (info (parseCache <**> helper) (progDesc "Inspect, verify, clean, or prune incremental binary cache"))
+    <> command "snap"        (info (parseSnap <**> helper) (progDesc "Stateless AI harness semantic sub-versioning (alpha)"))
     <> command "export"      (info (parseExport <**> helper) (progDesc "Export diagnostics (SARIF v2.1.0) or graphs (Graphviz DOT)"))
     <> command "completions" (info (parseCompletions <**> helper) (progDesc "Generate shell autocompletions (bash, zsh, fish, powershell)"))
     <> command "version"     (info (pure CmdVersion <**> helper) (progDesc "Display engine version"))
@@ -851,6 +969,72 @@ parseCache = CmdCache
         )
   <*> strOption (long "dir" <> short 'd' <> metavar "DIR" <> value "." <> showDefault <> help "Repository root directory")
   <*> switch (long "json" <> help "Output cache operation in JSON format")
+
+data SnapOpts = SnapOpts
+  { soDir  :: !(Maybe FilePath)
+  , soJson :: !Bool
+  }
+
+parseSnapOpts :: Parser SnapOpts
+parseSnapOpts = SnapOpts
+  <$> optional (strOption (long "dir" <> short 'd' <> metavar "DIR" <> help "Repository root directory (default: .)"))
+  <*> switch (long "json" <> help "Output machine-readable JSON")
+
+parseSnap :: Parser Command
+parseSnap =
+  combineSnap
+    <$> parseSnapOpts
+    <*> subparser
+          (  command "init"   (info (withOpts parseSnapInit <**> helper)   (progDesc "Initialize .canontra/snaps/ and capture baseline snap_0"))
+          <> command "mark"   (info (withOpts parseSnapMark <**> helper)   (progDesc "Record an incremental semantic checkpoint and classify tier deltas"))
+          <> command "diff"   (info (withOpts parseSnapDiff <**> helper)   (progDesc "Show token-compact tiered semantic diff between snapshots"))
+          <> command "guard"  (info (withOpts parseSnapGuard <**> helper)  (progDesc "Enforce forbidden fingerprint tiers against a baseline snapshot"))
+          <> command "rewind" (info (withOpts parseSnapRewind <**> helper) (progDesc "Preflight-verified atomic workspace rollback to a snapshot"))
+          <> command "log"    (info (withOpts parseSnapLog <**> helper)    (progDesc "Show chronological turn ledger entries"))
+          <> command "gc"     (info (withOpts parseSnapGC <**> helper)     (progDesc "Prune old manifests and unreferenced CAS F0 blobs"))
+          )
+  where
+    withOpts p = (,) <$> p <*> parseSnapOpts
+
+    combineSnap outer (act, inner) =
+      let dir = case soDir inner of
+            Just d  -> d
+            Nothing -> case soDir outer of
+              Just d  -> d
+              Nothing -> "."
+          asJson = soJson outer || soJson inner
+      in CmdSnap act dir asJson
+
+    parseSnapInit = pure SnapInit
+
+    parseSnapMark = SnapMark
+      <$> optional (T.pack <$> strOption (long "label" <> short 'l' <> metavar "LABEL" <> help "Turn or checkpoint label"))
+      <*> optional (T.pack <$> strOption (long "agent" <> short 'a' <> metavar "AGENT" <> help "AI harness or agent identifier"))
+      <*> switch (long "skip-noop" <> help "Skip creating a new manifest when workspace F0 hashes are unchanged")
+
+    parseSnapDiff = SnapDiff
+      <$> fmap T.pack (strArgument (metavar "FROM" <> value "HEAD" <> showDefault <> help "Baseline snap ID, HEAD, or WORKTREE"))
+      <*> fmap T.pack (strArgument (metavar "TO" <> value "WORKTREE" <> showDefault <> help "Target snap ID, HEAD, or WORKTREE"))
+      <*> switch (long "compact" <> help "Omit trivia file listings for compact token budgets")
+
+    parseSnapGuard = SnapGuard
+      <$> fmap T.pack (strOption (long "against" <> metavar "SNAP_ID" <> value "HEAD" <> showDefault <> help "Baseline snap ID or HEAD"))
+      <*> fmap T.pack (strOption (long "forbid" <> metavar "TIERS" <> help "Comma-separated forbidden tiers (e.g. F2,F3,F_T)"))
+      <*> many (T.pack <$> strOption (long "allow-paths" <> metavar "GLOB" <> help "Glob pattern of paths exempt from forbidden tier checks"))
+
+    parseSnapRewind = SnapRewind
+      <$> fmap T.pack (strArgument (metavar "SNAP_ID" <> help "Target snap ID or HEAD to restore"))
+      <*> ( (<>)
+            <$> many (strOption (long "file" <> short 'f' <> metavar "PATH" <> help "Specific file path to restore (repeatable)"))
+            <*> many (strArgument (metavar "FILES..." <> help "Optional file paths to restore (omit for full snapshot restore)"))
+          )
+      <*> switch (long "dry-run" <> help "Verify preflight hashes and preview restored/removed files without modifying disk")
+
+    parseSnapLog = SnapLog
+      <$> option auto (long "limit" <> short 'n' <> metavar "N" <> value 20 <> showDefault <> help "Maximum number of ledger entries to display")
+
+    parseSnapGC = SnapGC
+      <$> option auto (long "keep-last" <> metavar "N" <> value 50 <> showDefault <> help "Number of newest manifests to keep (snap_0 and HEAD always retained)")
 
 parseExportFormat :: Parser ExportFormat
 parseExportFormat =

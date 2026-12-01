@@ -1,14 +1,19 @@
+{-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {- |
 Module      : Canontra.Normalize.Normalize
-Description : Polyglot AST normalization pass v3.
+Description : Polyglot AST normalization pass v4.
 
-Normalizer v3 strips away multi-scope docstrings, comments, redundant passes,
+Normalizer v4 strips away multi-scope docstrings, comments, redundant passes,
 and formatting trivia across Python, JavaScript, TypeScript, Go, and Rust
 while strictly preserving semantic literals, arithmetic operator semantics,
-and execution control flow.
+and execution control flow. Provides 'CanonicalProgram' for single-pass
+pipeline fusion across all fingerprint tiers.
 -}
 module Canontra.Normalize.Normalize
-  ( normalizeProgram
+  ( CanonicalProgram (..)
+  , toCanonicalProgram
+  , normalizeProgram
   , normalizeModule
   , normalizeDeclaration
   , normalizeModuleDeclarations
@@ -24,6 +29,7 @@ module Canontra.Normalize.Normalize
   , stripLeadingDocstring
   ) where
 
+import Control.DeepSeq (NFData)
 import Data.List (partition, sort, sortBy)
 import Data.Ord (comparing)
 import Data.Text (Text)
@@ -35,21 +41,36 @@ import Canontra.IR.Dependency
 import Canontra.IR.Expression
 import Canontra.IR.Program
 import Canontra.Normalize.Algebraic (normalizeAlgebraicExpr, normalizeAlgebraicModule)
-import Canontra.Normalize.Alpha (canonicalizeAlphaModule)
+import Canontra.Normalize.Alpha (canonicalizeAlphaModuleForLang)
+
+-- | Witness wrapper indicating a 'Program' has already completed full
+-- canonical normalization (trivia stripping, declaration ordering, branch
+-- normalization, alpha-renaming, and algebraic normal form).
+newtype CanonicalProgram = CanonicalProgram
+  { unCanonicalProgram :: Program
+  } deriving stock (Eq, Show)
+    deriving newtype (NFData)
+
+-- | Normalize a raw 'Program' exactly once into a 'CanonicalProgram'.
+toCanonicalProgram :: Program -> CanonicalProgram
+toCanonicalProgram = CanonicalProgram . normalizeProgram
 
 normalizeProgram :: Program -> Program
 normalizeProgram (Program modules lang) =
-  let normModules = map normalizeModule modules
+  let normModules = map (normalizeModuleForLang lang) modules
   in Program (sortBy (comparing modName) normModules) lang
 
 normalizeModule :: Module -> Module
-normalizeModule (Module _ imps decls stmts) =
+normalizeModule = normalizeModuleForLang ""
+
+normalizeModuleForLang :: Text -> Module -> Module
+normalizeModuleForLang lang (Module _ imps decls stmts) =
   let normImps = sort (map normalizeImport imps)
-      normDecls = normalizeModuleDeclarations decls
+      normDecls = normalizeModuleDeclarationsCore decls
       strippedStmts = stripLeadingDocstring stmts
-      normStmts = cleanStmtSuite (map normalizeStmt strippedStmts)
+      normStmts = cleanStmtSuite (map normalizeStmtCore strippedStmts)
   in normalizeAlgebraicModule
-       . canonicalizeAlphaModule
+       . canonicalizeAlphaModuleForLang lang
        . normalizeBranchModule
        $ Module "" normImps normDecls normStmts
 
@@ -78,10 +99,16 @@ declIdentifier = \case
 -- | Normalize module declarations: pure declarations are canonically sorted;
 -- stateful or decorated declarations preserve source execution order.
 normalizeModuleDeclarations :: [Declaration] -> [Declaration]
-normalizeModuleDeclarations decls =
+normalizeModuleDeclarations = normalizeModuleDeclarationsWith normalizeDeclaration
+
+normalizeModuleDeclarationsCore :: [Declaration] -> [Declaration]
+normalizeModuleDeclarationsCore = normalizeModuleDeclarationsWith normalizeDeclarationCore
+
+normalizeModuleDeclarationsWith :: (Declaration -> Declaration) -> [Declaration] -> [Declaration]
+normalizeModuleDeclarationsWith normDecl decls =
   let (pureDecls, statefulDecls) = partition isProvablyPureDeclaration decls
-      sortedPure = sortBy (comparing declIdentifier) (map normalizeDeclaration pureDecls)
-      normStateful = map normalizeDeclaration statefulDecls
+      sortedPure = sortBy (comparing declIdentifier) (map normDecl pureDecls)
+      normStateful = map normDecl statefulDecls
   in sortedPure ++ normStateful
 
 normalizeImport :: ImportDecl -> ImportDecl
@@ -91,29 +118,37 @@ normalizeImport imp = case imp of
   ImportFrom modName ImportAll -> ImportFrom modName ImportAll
 
 normalizeDeclaration :: Declaration -> Declaration
-normalizeDeclaration decl = case decl of
-  DeclFunction fn -> DeclFunction (normalizeFunction fn)
-  DeclClass (Class name bases methods decs) ->
-    let classPreserve = preservesDocstrings decs
-        normMethods = map (normalizeClassFunction classPreserve) methods
-    in DeclClass (Class name bases normMethods (sort decs))
-  DeclStruct (Struct name fields methods vis) ->
-    let normFields = map (\(f, t) -> (f, fmap T.strip t)) fields
-        normMethods = map normalizeFunction methods
-    in DeclStruct (Struct name normFields normMethods vis)
-  DeclInterface (Interface name methods bases) ->
-    let normMethods = map normalizeFunction methods
-    in DeclInterface (Interface name normMethods (sort bases))
-  DeclReceiver rc fn ->
-    DeclReceiver rc (normalizeFunction fn)
-  DeclTrait (Trait name methods supers) ->
-    let normMethods = map normalizeFunction methods
-    in DeclTrait (Trait name normMethods (sort supers))
-  DeclImpl (Impl mTr tgt methods) ->
-    let normMethods = map normalizeFunction methods
-    in DeclImpl (Impl mTr tgt normMethods)
-  DeclVariable v mTy -> DeclVariable v (fmap T.strip mTy)
-  DeclTypeAlias a mTy -> DeclTypeAlias a (fmap T.strip mTy)
+normalizeDeclaration = normalizeDeclarationWith normalizeStmt
+
+normalizeDeclarationCore :: Declaration -> Declaration
+normalizeDeclarationCore = normalizeDeclarationWith normalizeStmtCore
+
+normalizeDeclarationWith :: (Stmt -> Stmt) -> Declaration -> Declaration
+normalizeDeclarationWith normSt decl =
+  let normFn = normalizeClassFunctionWith normSt False
+  in case decl of
+    DeclFunction fn -> DeclFunction (normFn fn)
+    DeclClass (Class name bases methods decs) ->
+      let classPreserve = preservesDocstrings decs
+          normMethods = map (normalizeClassFunctionWith normSt classPreserve) methods
+      in DeclClass (Class name bases normMethods (sort decs))
+    DeclStruct (Struct name fields methods vis) ->
+      let normFields = map (\(f, t) -> (f, fmap T.strip t)) fields
+          normMethods = map normFn methods
+      in DeclStruct (Struct name normFields normMethods vis)
+    DeclInterface (Interface name methods bases) ->
+      let normMethods = map normFn methods
+      in DeclInterface (Interface name normMethods (sort bases))
+    DeclReceiver rc fn ->
+      DeclReceiver rc (normFn fn)
+    DeclTrait (Trait name methods supers) ->
+      let normMethods = map normFn methods
+      in DeclTrait (Trait name normMethods (sort supers))
+    DeclImpl (Impl mTr tgt methods) ->
+      let normMethods = map normFn methods
+      in DeclImpl (Impl mTr tgt normMethods)
+    DeclVariable v mTy -> DeclVariable v (fmap T.strip mTy)
+    DeclTypeAlias a mTy -> DeclTypeAlias a (fmap T.strip mTy)
 
 -- | Check if a docstring is marked for runtime reflection preservation
 isReflectionDocstring :: Text -> Bool
@@ -130,16 +165,16 @@ preservesDocstrings decs =
   any (\d -> d `elem` ["@preserve_docstring", "@reflect", "@doc", "preserve_docstring", "reflect", "doc"]) decs
 
 normalizeFunction :: Function -> Function
-normalizeFunction = normalizeClassFunction False
+normalizeFunction = normalizeClassFunctionWith normalizeStmt False
 
-normalizeClassFunction :: Bool -> Function -> Function
-normalizeClassFunction classPreserve (Function name params retType decs body isAsync) =
+normalizeClassFunctionWith :: (Stmt -> Stmt) -> Bool -> Function -> Function
+normalizeClassFunctionWith normSt classPreserve (Function name params retType decs body isAsync) =
   let normParams = map normalizeParam params
       normRetType = fmap T.strip retType
       normDecs = sort decs
       preserve = classPreserve || preservesDocstrings decs
       strippedBody = if preserve then body else stripLeadingDocstring body
-      normBody = cleanStmtSuiteWithPreserve preserve (map normalizeStmt strippedBody)
+      normBody = cleanStmtSuiteWithPreserve preserve (map normSt strippedBody)
   in Function name normParams normRetType normDecs normBody isAsync
 
 normalizeParam :: Parameter -> Parameter
@@ -147,117 +182,125 @@ normalizeParam (Parameter name kind defVal mType) =
   Parameter name kind (fmap T.strip defVal) (fmap T.strip mType)
 
 normalizeStmt :: Stmt -> Stmt
-normalizeStmt stmt = case stmt of
+normalizeStmt = normalizeStmtWith normalizeExpr
+
+normalizeStmtCore :: Stmt -> Stmt
+normalizeStmtCore = normalizeStmtWith normalizeExprCore
+
+normalizeStmtWith :: (Expr -> Expr) -> Stmt -> Stmt
+normalizeStmtWith normE stmt = case stmt of
   StmtAssign targets expr ->
-    StmtAssign (map normalizeExpr targets) (normalizeExpr expr)
+    StmtAssign (map normE targets) (normE expr)
   StmtAnnAssign target ty maybeVal ->
-    StmtAnnAssign (normalizeExpr target) (normalizeExpr ty) (fmap normalizeExpr maybeVal)
+    StmtAnnAssign (normE target) (normE ty) (fmap normE maybeVal)
   StmtAugAssign target op expr ->
-    StmtAugAssign (normalizeExpr target) op (normalizeExpr expr)
+    StmtAugAssign (normE target) op (normE expr)
   StmtExpr expr ->
-    StmtExpr (normalizeExpr expr)
+    StmtExpr (normE expr)
   StmtReturn maybeExpr ->
-    StmtReturn (fmap normalizeExpr maybeExpr)
+    StmtReturn (fmap normE maybeExpr)
   StmtIf cond body elseSuite ->
-    StmtIf (normalizeExpr cond) (cleanStmtSuite (map normalizeStmt (stripLeadingDocstring body))) (cleanStmtSuite (map normalizeStmt (stripLeadingDocstring elseSuite)))
+    StmtIf (normE cond) (cleanStmtSuite (map normSt (stripLeadingDocstring body))) (cleanStmtSuite (map normSt (stripLeadingDocstring elseSuite)))
   StmtWhile cond body elseSuite ->
-    StmtWhile (normalizeExpr cond) (cleanStmtSuite (map normalizeStmt (stripLeadingDocstring body))) (cleanStmtSuite (map normalizeStmt (stripLeadingDocstring elseSuite)))
+    StmtWhile (normE cond) (cleanStmtSuite (map normSt (stripLeadingDocstring body))) (cleanStmtSuite (map normSt (stripLeadingDocstring elseSuite)))
   StmtFor target iter body elseSuite ->
-    StmtFor (normalizeExpr target) (normalizeExpr iter) (cleanStmtSuite (map normalizeStmt (stripLeadingDocstring body))) (cleanStmtSuite (map normalizeStmt (stripLeadingDocstring elseSuite)))
+    StmtFor (normE target) (normE iter) (cleanStmtSuite (map normSt (stripLeadingDocstring body))) (cleanStmtSuite (map normSt (stripLeadingDocstring elseSuite)))
   StmtAsyncFor target iter body elseSuite ->
-    StmtAsyncFor (normalizeExpr target) (normalizeExpr iter) (cleanStmtSuite (map normalizeStmt (stripLeadingDocstring body))) (cleanStmtSuite (map normalizeStmt (stripLeadingDocstring elseSuite)))
+    StmtAsyncFor (normE target) (normE iter) (cleanStmtSuite (map normSt (stripLeadingDocstring body))) (cleanStmtSuite (map normSt (stripLeadingDocstring elseSuite)))
   StmtTry body handlers elseSuite finalSuite ->
     let normHandlers = map (\(clause, alias, hBody) ->
-                                (fmap normalizeExpr clause, alias, cleanStmtSuite (map normalizeStmt (stripLeadingDocstring hBody)))) handlers
-    in StmtTry (cleanStmtSuite (map normalizeStmt (stripLeadingDocstring body))) normHandlers (cleanStmtSuite (map normalizeStmt (stripLeadingDocstring elseSuite))) (cleanStmtSuite (map normalizeStmt (stripLeadingDocstring finalSuite)))
+                                (fmap normE clause, alias, cleanStmtSuite (map normSt (stripLeadingDocstring hBody)))) handlers
+    in StmtTry (cleanStmtSuite (map normSt (stripLeadingDocstring body))) normHandlers (cleanStmtSuite (map normSt (stripLeadingDocstring elseSuite))) (cleanStmtSuite (map normSt (stripLeadingDocstring finalSuite)))
   StmtWith items body ->
-    StmtWith (map (\(e, a) -> (normalizeExpr e, fmap normalizeExpr a)) items) (cleanStmtSuite (map normalizeStmt (stripLeadingDocstring body)))
+    StmtWith (map (\(e, a) -> (normE e, fmap normE a)) items) (cleanStmtSuite (map normSt (stripLeadingDocstring body)))
   StmtAsyncWith items body ->
-    StmtAsyncWith (map (\(e, a) -> (normalizeExpr e, fmap normalizeExpr a)) items) (cleanStmtSuite (map normalizeStmt (stripLeadingDocstring body)))
+    StmtAsyncWith (map (\(e, a) -> (normE e, fmap normE a)) items) (cleanStmtSuite (map normSt (stripLeadingDocstring body)))
   StmtAssert expr maybeMsg ->
-    StmtAssert (normalizeExpr expr) (fmap normalizeExpr maybeMsg)
+    StmtAssert (normE expr) (fmap normE maybeMsg)
   StmtRaise maybeExpr maybeCause ->
-    StmtRaise (fmap normalizeExpr maybeExpr) (fmap normalizeExpr maybeCause)
+    StmtRaise (fmap normE maybeExpr) (fmap normE maybeCause)
   StmtBreak -> StmtBreak
   StmtContinue -> StmtContinue
   StmtPass -> StmtPass
-  StmtDelete exprs -> StmtDelete (map normalizeExpr exprs)
+  StmtDelete exprs -> StmtDelete (map normE exprs)
   StmtGlobal vars -> StmtGlobal (sort vars)
   StmtNonlocal vars -> StmtNonlocal (sort vars)
   StmtMatch expr cases ->
-    StmtMatch (normalizeExpr expr) (map normalizeMatchCase cases)
+    StmtMatch (normE expr) (map normMatchCase cases)
   StmtGo expr ->
-    StmtGo (normalizeExpr expr)
+    StmtGo (normE expr)
   StmtDefer expr ->
-    StmtDefer (normalizeExpr expr)
+    StmtDefer (normE expr)
   StmtChanSend ch val ->
-    StmtChanSend (normalizeExpr ch) (normalizeExpr val)
+    StmtChanSend (normE ch) (normE val)
   StmtSelect cases ->
-    StmtSelect (map (\(sc, b) -> (normalizeSelectCase sc, cleanStmtSuite (map normalizeStmt (stripLeadingDocstring b)))) cases)
+    StmtSelect (map (\(sc, b) -> (normSelectCase sc, cleanStmtSuite (map normSt (stripLeadingDocstring b)))) cases)
   StmtLoop body ->
-    StmtLoop (cleanStmtSuite (map normalizeStmt (stripLeadingDocstring body)))
+    StmtLoop (cleanStmtSuite (map normSt (stripLeadingDocstring body)))
   StmtSwitch expr cases defStmts ->
-    StmtSwitch (normalizeExpr expr)
-               (map (\(c, b) -> (normalizeExpr c, cleanStmtSuite (map normalizeStmt (stripLeadingDocstring b)))) cases)
-               (cleanStmtSuite (map normalizeStmt (stripLeadingDocstring defStmts)))
-
-normalizeSelectCase :: SelectCase -> SelectCase
-normalizeSelectCase = \case
-  SelectSend ch val -> SelectSend (normalizeExpr ch) (normalizeExpr val)
-  SelectRecv mV ch  -> SelectRecv mV (normalizeExpr ch)
-  SelectDefault     -> SelectDefault
-
-normalizeMatchCase :: MatchCase -> MatchCase
-normalizeMatchCase (MatchCase pat guard body) =
-  MatchCase (normalizeExpr pat) (fmap normalizeExpr guard) (cleanStmtSuite (map normalizeStmt (stripLeadingDocstring body)))
+    StmtSwitch (normE expr)
+               (map (\(c, b) -> (normE c, cleanStmtSuite (map normSt (stripLeadingDocstring b)))) cases)
+               (cleanStmtSuite (map normSt (stripLeadingDocstring defStmts)))
+  where
+    normSt = normalizeStmtWith normE
+    normSelectCase = \case
+      SelectSend ch val -> SelectSend (normE ch) (normE val)
+      SelectRecv mV ch  -> SelectRecv mV (normE ch)
+      SelectDefault     -> SelectDefault
+    normMatchCase (MatchCase pat guard body) =
+      MatchCase (normE pat) (fmap normE guard) (cleanStmtSuite (map normSt (stripLeadingDocstring body)))
 
 normalizeExpr :: Expr -> Expr
-normalizeExpr expr = normalizeAlgebraicExpr $ case expr of
+normalizeExpr = normalizeAlgebraicExpr . normalizeExprCore
+
+normalizeExprCore :: Expr -> Expr
+normalizeExprCore expr = case expr of
   ExprId ident -> ExprId ident
   ExprLit lit -> ExprLit lit
-  ExprBinary op e1 e2 -> ExprBinary op (normalizeExpr e1) (normalizeExpr e2)
-  ExprUnary op e -> ExprUnary op (normalizeExpr e)
+  ExprBinary op e1 e2 -> ExprBinary op (normalizeExprCore e1) (normalizeExprCore e2)
+  ExprUnary op e -> ExprUnary op (normalizeExprCore e)
   ExprCall target args kwArgs ->
-    let normArgs = map normalizeExpr args
-        normKwArgs = sortBy (comparing fst) (map (\(k, v) -> (k, normalizeExpr v)) kwArgs)
-    in ExprCall (normalizeExpr target) normArgs normKwArgs
-  ExprAttr target attr -> ExprAttr (normalizeExpr target) attr
-  ExprSubscript target idx -> ExprSubscript (normalizeExpr target) (normalizeExpr idx)
-  ExprSlice ms me mst -> ExprSlice (fmap normalizeExpr ms) (fmap normalizeExpr me) (fmap normalizeExpr mst)
-  ExprList items -> ExprList (map normalizeExpr items)
-  ExprTuple items -> ExprTuple (map normalizeExpr items)
-  ExprDict items -> ExprDict (map (\(k, v) -> (normalizeExpr k, normalizeExpr v)) items)
-  ExprSet items -> ExprSet (map normalizeExpr items)
-  ExprLambda params body -> ExprLambda (map normalizeParam params) (normalizeExpr body)
-  ExprTernary cond trueExpr falseExpr -> ExprTernary (normalizeExpr cond) (normalizeExpr trueExpr) (normalizeExpr falseExpr)
-  ExprListComp item comps -> ExprListComp (normalizeExpr item) (map normalizeComp comps)
-  ExprDictComp k v comps -> ExprDictComp (normalizeExpr k) (normalizeExpr v) (map normalizeComp comps)
-  ExprSetComp item comps -> ExprSetComp (normalizeExpr item) (map normalizeComp comps)
-  ExprGenerator item comps -> ExprGenerator (normalizeExpr item) (map normalizeComp comps)
-  ExprWalrus name val -> ExprWalrus name (normalizeExpr val)
-  ExprAwait e -> ExprAwait (normalizeExpr e)
-  ExprYield me -> ExprYield (fmap normalizeExpr me)
-  ExprYieldFrom e -> ExprYieldFrom (normalizeExpr e)
-  ExprFormattedString parts -> ExprFormattedString (map normalizeFStringPart parts)
-  ExprStarred e -> ExprStarred (normalizeExpr e)
-  ExprKwStarred e -> ExprKwStarred (normalizeExpr e)
-  ExprOptChain e prop -> ExprOptChain (normalizeExpr e) prop
-  ExprNullish e1 e2 -> ExprNullish (normalizeExpr e1) (normalizeExpr e2)
-  ExprChanRecv ch -> ExprChanRecv (normalizeExpr ch)
-  ExprTryOp e -> ExprTryOp (normalizeExpr e)
-  ExprMacroCall name args -> ExprMacroCall name (map normalizeExpr args)
+    let normArgs = map normalizeExprCore args
+        normKwArgs = sortBy (comparing fst) (map (\(k, v) -> (k, normalizeExprCore v)) kwArgs)
+    in ExprCall (normalizeExprCore target) normArgs normKwArgs
+  ExprAttr target attr -> ExprAttr (normalizeExprCore target) attr
+  ExprSubscript target idx -> ExprSubscript (normalizeExprCore target) (normalizeExprCore idx)
+  ExprSlice ms me mst -> ExprSlice (fmap normalizeExprCore ms) (fmap normalizeExprCore me) (fmap normalizeExprCore mst)
+  ExprList items -> ExprList (map normalizeExprCore items)
+  ExprTuple items -> ExprTuple (map normalizeExprCore items)
+  ExprDict items -> ExprDict (map (\(k, v) -> (normalizeExprCore k, normalizeExprCore v)) items)
+  ExprSet items -> ExprSet (map normalizeExprCore items)
+  ExprLambda params body -> ExprLambda (map normalizeParam params) (normalizeExprCore body)
+  ExprTernary cond trueExpr falseExpr -> ExprTernary (normalizeExprCore cond) (normalizeExprCore trueExpr) (normalizeExprCore falseExpr)
+  ExprListComp item comps -> ExprListComp (normalizeExprCore item) (map normalizeCompCore comps)
+  ExprDictComp k v comps -> ExprDictComp (normalizeExprCore k) (normalizeExprCore v) (map normalizeCompCore comps)
+  ExprSetComp item comps -> ExprSetComp (normalizeExprCore item) (map normalizeCompCore comps)
+  ExprGenerator item comps -> ExprGenerator (normalizeExprCore item) (map normalizeCompCore comps)
+  ExprWalrus name val -> ExprWalrus name (normalizeExprCore val)
+  ExprAwait e -> ExprAwait (normalizeExprCore e)
+  ExprYield me -> ExprYield (fmap normalizeExprCore me)
+  ExprYieldFrom e -> ExprYieldFrom (normalizeExprCore e)
+  ExprFormattedString parts -> ExprFormattedString (map normalizeFStringPartCore parts)
+  ExprStarred e -> ExprStarred (normalizeExprCore e)
+  ExprKwStarred e -> ExprKwStarred (normalizeExprCore e)
+  ExprOptChain e prop -> ExprOptChain (normalizeExprCore e) prop
+  ExprNullish e1 e2 -> ExprNullish (normalizeExprCore e1) (normalizeExprCore e2)
+  ExprChanRecv ch -> ExprChanRecv (normalizeExprCore ch)
+  ExprTryOp e -> ExprTryOp (normalizeExprCore e)
+  ExprMacroCall name args -> ExprMacroCall name (map normalizeExprCore args)
   ExprJSX tagElem attrs children ->
-    let normAttrs = sortBy (comparing fst) (map (\(k, v) -> (k, normalizeExpr v)) attrs)
-        normChildren = map normalizeExpr children
+    let normAttrs = sortBy (comparing fst) (map (\(k, v) -> (k, normalizeExprCore v)) attrs)
+        normChildren = map normalizeExprCore children
     in ExprJSX tagElem normAttrs normChildren
 
-normalizeFStringPart :: FStringPart -> FStringPart
-normalizeFStringPart = \case
+normalizeFStringPartCore :: FStringPart -> FStringPart
+normalizeFStringPartCore = \case
   FStringText t -> FStringText t
-  FStringExpr e conv fmt -> FStringExpr (normalizeExpr e) conv fmt
+  FStringExpr e conv fmt -> FStringExpr (normalizeExprCore e) conv fmt
 
-normalizeComp :: CompFor -> CompFor
-normalizeComp (CompFor target iter ifs) = CompFor (normalizeExpr target) (normalizeExpr iter) (map normalizeExpr ifs)
+normalizeCompCore :: CompFor -> CompFor
+normalizeCompCore (CompFor target iter ifs) =
+  CompFor (normalizeExprCore target) (normalizeExprCore iter) (map normalizeExprCore ifs)
 
 -- | Strip leading string literal statement (docstring) from a statement list
 stripLeadingDocstring :: [Stmt] -> [Stmt]

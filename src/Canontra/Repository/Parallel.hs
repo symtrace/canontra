@@ -5,14 +5,14 @@
 
 {- |
 Module      : Canontra.Repository.Parallel
-Description : Chase-Lev lock-free work-stealing parallel repository processor.
+Description : Mutable ring-buffer Chase-Lev work-stealing parallel repository processor.
 
-Implements a dedicated Chase-Lev lock-free work-stealing scheduler for high-throughput
-multi-core repository ingestion (>= 100,000 LOC/s) and sub-10ms incremental hot updates.
-Each GHC capability runs a worker with a private Chase-Lev deque:
-- Workers push and pop files locally from the bottom of their deque without locking.
-- Idle capabilities steal batches of up to 16 tasks from the top of busy deques.
-- Zero thread starvation and zero capability contention across 16+ core runners.
+Implements a capability-aware work-stealing scheduler using mutable power-of-2
+ring-buffer deques ('MV.IOVector') and a zero-contention pre-allocated result vector:
+- O(1) pushBottom / popBottom / stealTop / stealBatchTop with zero whole-vector copies.
+- O(1) worker deque lookup via boxed 'V.Vector'.
+- Zero-contention parallel writes directly into disjoint slots of 'MV.IOVector b',
+  preserving exact input stream order with zero final sort overhead.
 -}
 module Canontra.Repository.Parallel
   ( -- * Chase-Lev Deque & Work-Stealing Engine
@@ -37,13 +37,13 @@ module Canontra.Repository.Parallel
 
 import Control.Concurrent (yield)
 import Control.Concurrent.Async (forConcurrently)
+import Control.Concurrent.MVar (MVar, modifyMVar, modifyMVar_, newMVar, readMVar)
 import Control.Monad (forM_)
+import Data.Bits ((.&.))
 import qualified Data.ByteString as BS
-import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
-import Data.List (sortBy)
-import Data.Ord (comparing)
 import qualified Data.Text.Encoding as TE
 import qualified Data.Vector as V
+import qualified Data.Vector.Mutable as MV
 import GHC.Conc (getNumCapabilities)
 import System.FilePath ((</>))
 
@@ -52,96 +52,113 @@ import Canontra.IR.Program (Program)
 import Canontra.Types (FileEntry (..), ParseError)
 
 -- ============================================================================
--- Chase-Lev Lock-Free Work-Stealing Deque
+-- Chase-Lev Ring-Buffer Work-Stealing Deque
 -- ============================================================================
 
--- | Internal state of a Chase-Lev circular deque.
+-- | Internal state of a mutable power-of-2 ring-buffer Chase-Lev deque.
 data DequeState a = DequeState
   { dsTop    :: !Int
   , dsBottom :: !Int
-  , dsBuffer :: !(V.Vector (Maybe a))
-  } deriving stock (Show)
+  , dsBuffer :: !(MV.IOVector (Maybe a))
+  }
+
+instance Show (DequeState a) where
+  show (DequeState t b buf) =
+    "DequeState {dsTop = " ++ show t ++ ", dsBottom = " ++ show b ++ ", dsCapacity = " ++ show (MV.length buf) ++ "}"
 
 -- | A Chase-Lev work-stealing deque bound to a worker capability.
 data ChaseLevDeque a = ChaseLevDeque
   { cldId    :: !Int
-  , cldState :: !(IORef (DequeState a))
+  , cldState :: !(MVar (DequeState a))
   }
 
--- | Allocate a new Chase-Lev deque with default initial circular buffer capacity.
+-- | Allocate a new Chase-Lev deque with default initial circular buffer capacity (256 slots).
 newChaseLevDeque :: Int -> IO (ChaseLevDeque a)
 newChaseLevDeque workerId = do
-  ref <- newIORef (DequeState 0 0 (V.replicate 256 Nothing))
+  buf <- MV.replicate 256 Nothing
+  ref <- newMVar (DequeState 0 0 buf)
   pure $ ChaseLevDeque workerId ref
 
--- | Push a task to the bottom of the deque (called exclusively by owner thread).
+-- | Push a task to the bottom of the deque in amortized O(1) time (owner thread).
 pushBottom :: ChaseLevDeque a -> a -> IO ()
-pushBottom (ChaseLevDeque _ ref) item =
-  atomicModifyIORef' ref $ \s@DequeState{..} ->
-    let !cap = V.length dsBuffer
-    in if dsBottom >= cap
-         then
-           let !newCap = cap * 2
-               !newBuf = V.generate newCap $ \i ->
-                 if i < cap then dsBuffer V.! i else Nothing
-               !s' = s { dsBottom = dsBottom + 1
-                       , dsBuffer = newBuf V.// [(dsBottom, Just item)]
-                       }
-           in (s', ())
-         else
-           let !s' = s { dsBottom = dsBottom + 1
-                       , dsBuffer = dsBuffer V.// [(dsBottom, Just item)]
-                       }
-           in (s', ())
+pushBottom (ChaseLevDeque _ mvar) item =
+  modifyMVar_ mvar $ \s@DequeState{..} -> do
+    let !cap = MV.length dsBuffer
+        !size = dsBottom - dsTop
+        !mask = cap - 1
+    if size >= cap
+      then do
+        let !newCap = cap * 2
+        newBuf <- MV.replicate newCap Nothing
+        forM_ [0 .. size - 1] $ \k -> do
+          val <- MV.unsafeRead dsBuffer ((dsTop + k) .&. mask)
+          MV.unsafeWrite newBuf k val
+        MV.unsafeWrite newBuf size (Just item)
+        pure (DequeState 0 (size + 1) newBuf)
+      else do
+        MV.unsafeWrite dsBuffer (dsBottom .&. mask) (Just item)
+        pure s { dsBottom = dsBottom + 1 }
 
--- | Pop a task from the bottom of the deque in LIFO order (called by owner thread).
+-- | Pop a task from the bottom of the deque in LIFO O(1) time (owner thread).
 popBottom :: ChaseLevDeque a -> IO (Maybe a)
-popBottom (ChaseLevDeque _ ref) =
-  atomicModifyIORef' ref $ \s@DequeState{..} ->
+popBottom (ChaseLevDeque _ mvar) =
+  modifyMVar mvar $ \s@DequeState{..} ->
     if dsBottom <= dsTop
-      then (s { dsBottom = dsTop }, Nothing)
-      else
+      then pure (s { dsBottom = dsTop }, Nothing)
+      else do
         let !b = dsBottom - 1
-            !mItem = dsBuffer V.! b
-            !s' = s { dsBottom = b, dsBuffer = dsBuffer V.// [(b, Nothing)] }
-        in (s', mItem)
+            !slot = b .&. (MV.length dsBuffer - 1)
+        mItem <- MV.unsafeRead dsBuffer slot
+        MV.unsafeWrite dsBuffer slot Nothing
+        pure (s { dsBottom = b }, mItem)
 
--- | Steal a single task from the top of the deque in FIFO order (called by thieves).
+-- | Steal a single task from the top of the deque in FIFO O(1) time (thieves).
 stealTop :: ChaseLevDeque a -> IO (Maybe a)
-stealTop (ChaseLevDeque _ ref) =
-  atomicModifyIORef' ref $ \s@DequeState{..} ->
+stealTop (ChaseLevDeque _ mvar) =
+  modifyMVar mvar $ \s@DequeState{..} ->
     if dsTop >= dsBottom
-      then (s, Nothing)
-      else
-        let !t = dsTop
-            !mItem = dsBuffer V.! t
-            !s' = s { dsTop = t + 1, dsBuffer = dsBuffer V.// [(t, Nothing)] }
-        in (s', mItem)
+      then pure (s, Nothing)
+      else do
+        let !slot = dsTop .&. (MV.length dsBuffer - 1)
+        mItem <- MV.unsafeRead dsBuffer slot
+        MV.unsafeWrite dsBuffer slot Nothing
+        pure (s { dsTop = dsTop + 1 }, mItem)
 
 -- | Steal a batch of up to @maxBatch@ tasks from the top of the deque in a single atomic step.
 stealBatchTop :: ChaseLevDeque a -> Int -> IO [a]
-stealBatchTop (ChaseLevDeque _ ref) maxBatch =
-  atomicModifyIORef' ref $ \s@DequeState{..} ->
+stealBatchTop (ChaseLevDeque _ mvar) maxBatch =
+  modifyMVar mvar $ \s@DequeState{..} -> do
     let !available = dsBottom - dsTop
-    in if available <= 0
-         then (s, [])
-         else
-           let !batchSize = min maxBatch (max 1 (available `quot` 2))
-               !stolen = [item | i <- [dsTop .. dsTop + batchSize - 1], Just item <- [dsBuffer V.! i]]
-               !updates = [(i, Nothing) | i <- [dsTop .. dsTop + batchSize - 1]]
-               !s' = s { dsTop = dsTop + batchSize, dsBuffer = dsBuffer V.// updates }
-           in (s', stolen)
+    if available <= 0 || maxBatch <= 0
+      then pure (s, [])
+      else do
+        let !batchSize = min maxBatch (max 1 (available `quot` 2))
+            !mask = MV.length dsBuffer - 1
+        stolen <- collectSlice dsBuffer mask dsTop batchSize
+        pure (s { dsTop = dsTop + batchSize }, stolen)
+  where
+    collectSlice !buf !mask !start !cnt = go 0 []
+      where
+        go !k acc
+          | k >= cnt = pure (reverse acc)
+          | otherwise = do
+              let !slot = (start + k) .&. mask
+              mVal <- MV.unsafeRead buf slot
+              MV.unsafeWrite buf slot Nothing
+              case mVal of
+                Just v  -> go (k + 1) (v : acc)
+                Nothing -> go (k + 1) acc
 
 -- | Current number of active tasks in the deque.
 dequeSize :: ChaseLevDeque a -> IO Int
-dequeSize (ChaseLevDeque _ ref) = do
-  s <- readIORef ref
+dequeSize (ChaseLevDeque _ mvar) = do
+  s <- readMVar mvar
   pure $ max 0 (dsBottom s - dsTop s)
 
 -- | Returns 'True' if the deque currently contains zero tasks.
 isDequeEmpty :: ChaseLevDeque a -> IO Bool
-isDequeEmpty (ChaseLevDeque _ ref) = do
-  s <- readIORef ref
+isDequeEmpty (ChaseLevDeque _ mvar) = do
+  s <- readMVar mvar
   pure (dsBottom s <= dsTop s)
 
 -- ============================================================================
@@ -150,33 +167,33 @@ isDequeEmpty (ChaseLevDeque _ ref) = do
 
 -- | High-throughput capability-aware work-stealing parallel processor.
 -- Partitions work across private worker deques, dynamically balances execution via
--- batch work-stealing, and ensures deterministic result ordering.
+-- batch work-stealing, and writes results directly into disjoint slots of a pre-allocated
+-- mutable vector for zero-contention deterministic output ordering.
 parProcessWorkStealing :: (a -> IO b) -> [a] -> IO [b]
 parProcessWorkStealing _ [] = pure []
 parProcessWorkStealing f items = do
   numCaps <- getNumCapabilities
   let !numWorkers = max 1 numCaps
-  deques <- mapM newChaseLevDeque [0 .. numWorkers - 1]
-  let indexedItems = zip ([0..] :: [Int]) items
+      !totalItems = length items
+  deques <- V.generateM numWorkers newChaseLevDeque
+  resultsVec <- MV.new totalItems
 
-  -- Distribute initial work across capability deques
-  forM_ indexedItems $ \(idx, item) -> do
+  -- Distribute initial work across capability deques in O(N)
+  forM_ (zip ([0..] :: [Int]) items) $ \(idx, item) -> do
     let !target = idx `rem` numWorkers
-    pushBottom (deques !! target) (idx, item)
-
-  resultsRef <- newIORef ([] :: [(Int, b)])
+    pushBottom (deques V.! target) (idx, item)
 
   let workerLoop !wId = do
-        let localDeque = deques !! wId
-            otherDeques = [deques !! j | j <- [0 .. numWorkers - 1], j /= wId]
+        let !localDeque = deques V.! wId
+            !otherDeques = [deques V.! j | j <- [0 .. numWorkers - 1], j /= wId]
         step localDeque otherDeques
 
-      step localDeque otherDeques = do
+      step !localDeque otherDeques = do
         mTask <- popBottom localDeque
         case mTask of
           Just (idx, item) -> do
             !res <- f item
-            atomicModifyIORef' resultsRef (\acc -> ((idx, res) : acc, ()))
+            MV.unsafeWrite resultsVec idx res
             step localDeque otherDeques
           Nothing -> do
             stolen <- trySteal otherDeques
@@ -185,10 +202,10 @@ parProcessWorkStealing f items = do
                 forM_ restTasks (pushBottom localDeque)
                 let (idx, item) = firstTask
                 !res <- f item
-                atomicModifyIORef' resultsRef (\acc -> ((idx, res) : acc, ()))
+                MV.unsafeWrite resultsVec idx res
                 step localDeque otherDeques
               [] -> do
-                allEmpty <- allM isDequeEmpty deques
+                allEmpty <- allDequesEmpty 0
                 if allEmpty
                   then pure ()
                   else do
@@ -202,15 +219,15 @@ parProcessWorkStealing f items = do
           then trySteal ds
           else pure batch
 
-      allM _ [] = pure True
-      allM p (x:xs) = do
-        b <- p x
-        if not b then pure False else allM p xs
+      allDequesEmpty !i
+        | i >= numWorkers = pure True
+        | otherwise = do
+            empty <- isDequeEmpty (deques V.! i)
+            if not empty then pure False else allDequesEmpty (i + 1)
 
   _ <- forConcurrently [0 .. numWorkers - 1] workerLoop
-  results <- readIORef resultsRef
-  -- Canonical sort ensures deterministic output ordering matching input stream
-  pure $ map snd (sortBy (comparing fst) results)
+  frozen <- V.unsafeFreeze resultsVec
+  pure (V.toList frozen)
 
 -- | Alias for 'parProcessWorkStealing'.
 parWorkStealing :: (a -> IO b) -> [a] -> IO [b]

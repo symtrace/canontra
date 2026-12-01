@@ -8,11 +8,17 @@ dissolve away, leaving an invariant digest of statements, expressions, and bindi
 -}
 module Canontra.Fingerprint.Structural
   ( computeF1
+  , computeF1Normalized
   ) where
 
-import Canontra.Canonical.FusedStream (fusedHashProgram)
+import Canontra.Canonical.FusedStream (fusedHashNormalizedProgram, fusedHashProgram)
 import Canontra.IR.Program (Program)
+import Canontra.Normalize.Normalize (CanonicalProgram)
 import Canontra.Types (Fingerprint)
 
 computeF1 :: Program -> Fingerprint -- e.g. computeF1 prog -> F1 hash
 computeF1 = fusedHashProgram
+
+-- | Compute F1 directly from an already-normalized 'CanonicalProgram'.
+computeF1Normalized :: CanonicalProgram -> Fingerprint
+computeF1Normalized = fusedHashNormalizedProgram

@@ -1,0 +1,160 @@
+Name,Mean (ps),2*Stdev (ps)
+All.RQ1: Pipeline Latency across Scales.1. AST Parsing.Micro (~25 LOC),274658203,110165652
+All.RQ1: Pipeline Latency across Scales.1. AST Parsing.Small (~85 LOC),1330566406,822803138
+All.RQ1: Pipeline Latency across Scales.1. AST Parsing.Medium (~405 LOC),7519531250,6145693080
+All.RQ1: Pipeline Latency across Scales.1. AST Parsing.Large (~1605 LOC),55468750000,50786693938
+All.RQ1: Pipeline Latency across Scales.1. AST Parsing.XL (~4005 LOC),148437500000,115548812736
+All.RQ1: Pipeline Latency across Scales.2. AST Normalization & Serialization.Micro (~25 LOC),80871582,34365350
+All.RQ1: Pipeline Latency across Scales.2. AST Normalization & Serialization.Small (~85 LOC),378417968,151109280
+All.RQ1: Pipeline Latency across Scales.2. AST Normalization & Serialization.Medium (~405 LOC),1977539062,1099691242
+All.RQ1: Pipeline Latency across Scales.2. AST Normalization & Serialization.Large (~1605 LOC),14648437500,20152562646
+All.RQ1: Pipeline Latency across Scales.2. AST Normalization & Serialization.XL (~4005 LOC),28125000000,21899490754
+All.RQ1: Pipeline Latency across Scales.3. Semantic Graph Analysis.Scope Analysis (XL),11035156250,8329353216
+All.RQ1: Pipeline Latency across Scales.3. Semantic Graph Analysis.Call Graph Extraction (XL),891113281,386071110
+All.RQ1: Pipeline Latency across Scales.3. Semantic Graph Analysis.Control-Flow Graph (CFG) (XL),2807617187,2519070330
+All.RQ1: Pipeline Latency across Scales.3. Semantic Graph Analysis.Data-Flow Graph (DFG) (XL),25390625000,11417922110
+All.RQ1: Pipeline Latency across Scales.4. Cryptographic Hashing.F0 Raw Bytes Hash (XL),689697265,111148300
+All.RQ1: Pipeline Latency across Scales.4. Cryptographic Hashing.F1 Structural Hash (XL),32031250000,7113491252
+All.RQ1: Pipeline Latency across Scales.4. Cryptographic Hashing.F2 Declaration Hash (XL),30468750000,47292837724
+All.RQ1: Pipeline Latency across Scales.4. Cryptographic Hashing.F3 Dependency Hash (XL),30468750000,7113491252
+All.RQ1: Pipeline Latency across Scales.4. Cryptographic Hashing.F_CG Call Graph Hash (XL),48828125000,40305125294
+All.RQ1: Pipeline Latency across Scales.4. Cryptographic Hashing.F_CF Control-Flow Hash (XL),43359375000,8860419360
+All.RQ1: Pipeline Latency across Scales.4. Cryptographic Hashing.F_DF Data-Flow Hash (XL),125000000000,161220501176
+All.RQ1: Pipeline Latency across Scales.4. Cryptographic Hashing.F4 Composite Hash,119018554,96026454
+All.RQ1: Pipeline Latency across Scales.5. Full 8-Tier Pipeline.Micro (~25 LOC),2172851562,2023816212
+All.RQ1: Pipeline Latency across Scales.5. Full 8-Tier Pipeline.Small (~85 LOC),3955078125,1107552420
+All.RQ1: Pipeline Latency across Scales.5. Full 8-Tier Pipeline.Medium (~405 LOC),23828125000,29760667238
+All.RQ1: Pipeline Latency across Scales.5. Full 8-Tier Pipeline.Large (~1605 LOC),110937500000,101573387876
+All.RQ1: Pipeline Latency across Scales.5. Full 8-Tier Pipeline.XL (~4005 LOC),226562500000,91343376880
+All.RQ2: Polyglot Ingestion Pipelines.Python Pipeline (~100 LOC),3857421875,2417748500
+All.RQ2: Polyglot Ingestion Pipelines.TypeScript Pipeline (~100 LOC),1757812500,772142222
+All.RQ2: Polyglot Ingestion Pipelines.Go Pipeline (~100 LOC),1831054687,881325230
+All.RQ2: Polyglot Ingestion Pipelines.Rust Pipeline (~100 LOC),1403808593,986577648
+All.RQ3: Mutation Invariance Processing.Base Code Evaluation,1855468750,553776210
+All.RQ3: Mutation Invariance Processing.M1: Whitespace Jitter,2099609375,662959216
+All.RQ3: Mutation Invariance Processing.M2: Comment Churn,1281738281,440662614
+All.RQ3: Mutation Invariance Processing.M3: Internal Body Edit,2294921875,2191521310
+All.RQ4: Repository Aggregation Scaling (FR).10 Files,146484375,34611012
+All.RQ4: Repository Aggregation Scaling (FR).50 Files,213623046,110165652
+All.RQ4: Repository Aggregation Scaling (FR).200 Files,506591796,930020850
+All.RQ4: Repository Aggregation Scaling (FR).500 Files,1428222656,1587084184
+"All.RQ4: Repository Aggregation Scaling (FR).1,000 Files",3198242187,662959216
+All.RQ5: Comparative Baseline Overhead.Raw SHA-256 Hashing (XL),592041015,111148300
+All.RQ5: Comparative Baseline Overhead.AST Parsing Only (XL),165625000000,182183638466
+All.RQ5: Comparative Baseline Overhead.Canontra Full 8-Tier (XL),250000000000,42932505166
+All.RQ6: High-Performance Optimizations (v0.0.4-alpha).StreamingHash (XL Builder),598144531,111148300
+All.RQ6: High-Performance Optimizations (v0.0.4-alpha).Standard hashBytes (XL),1062011718,768211634
+All.RQ6: High-Performance Optimizations (v0.0.4-alpha).Fused Normalization (XL),25195312500,21899490754
+All.RQ6: High-Performance Optimizations (v0.0.4-alpha).Standard Normalization (XL),20898437500,7924065894
+All.RQ6: High-Performance Optimizations (v0.0.4-alpha).CompactCFG Conversion (XL),1464843750,440662614
+All.RQ6: High-Performance Optimizations (v0.0.4-alpha).CompactDFG Conversion (XL),14648437500,33254523452
+All.RQ6: High-Performance Optimizations (v0.0.4-alpha).MerkleCache Lookup (Hit),117719,33798
+All.RQ6: High-Performance Optimizations (v0.0.4-alpha).Zero-Copy Ingestion (XL),53125000000,54280550152
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.Python Parser.Small (~85 LOC),1684570312,1645606276
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.Python Parser.Med (~405 LOC),7031250000,1778372812
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.Python Parser.Large (~1605 LOC),64062500000,42177832224
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.TypeScript Parser.Small (~85 LOC),126647949,82378578
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.TypeScript Parser.Med (~405 LOC),634765625,165739804
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.TypeScript Parser.Large (~1605 LOC),2734375000,1318057256
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.Go Parser.Small (~85 LOC),88500976,37777320
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.Go Parser.Med (~405 LOC),427246093,356810064
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.Go Parser.Large (~1605 LOC),1843261718,1150352158
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.Rust Parser.Small (~85 LOC),99182128,44601258
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.Rust Parser.Small BS (~85 LOC),132751464,130146144
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.Rust Parser.Med (~405 LOC),555419921,684359086
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.Rust Parser.Large (~1605 LOC),2026367187,1536423270
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.ByteString SIMD Parsers (v0.4.0).FastPython BS (Small),463867187,438697320
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.ByteString SIMD Parsers (v0.4.0).FastPython Src (XL),87500000000,31696263580
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.ByteString SIMD Parsers (v0.4.0).JS/TS BS (Small),137329101,20963136
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.ByteString SIMD Parsers (v0.4.0).Go BS (Small),95367431,61661102
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.ByteString SIMD Parsers (v0.4.0).Polyglot BS (Py),628662109,875429346
+All.RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput.ByteString SIMD Parsers (v0.4.0).Polyglot BS (TS),152587890,89202516
+"All.RQ8: SymbolTable Interning & Resolution.Batch Intern 1,000 Identifiers",2050781250,553776210
+All.RQ8: SymbolTable Interning & Resolution.Single Symbol Intern,15449523,12856298
+All.RQ8: SymbolTable Interning & Resolution.SymbolId Lookup (Hit),26822,6782
+All.RQ8: SymbolTable Interning & Resolution.Preloaded Polyglot Lookup,18253,5890
+All.RQ9: Selective Outline Mode Speedup for F2 / F3.Python Outline.Full AST Parse (Large),65625000000,73622538158
+All.RQ9: Selective Outline Mode Speedup for F2 / F3.Python Outline.Outline Parse (Large),50390625000,26329700434
+All.RQ9: Selective Outline Mode Speedup for F2 / F3.Python Outline.F2 Full AST Compute,8691406250,8766085242
+All.RQ9: Selective Outline Mode Speedup for F2 / F3.Python Outline.F2 Outline Mode Compute,32812500000,26329700434
+All.RQ9: Selective Outline Mode Speedup for F2 / F3.Python Outline.F3 Full AST Compute,9472656250,14006869564
+All.RQ9: Selective Outline Mode Speedup for F2 / F3.Python Outline.F3 Outline Mode Compute,56640625000,72560405868
+All.RQ9: Selective Outline Mode Speedup for F2 / F3.Polyglot Outline Extraction.TS Outline (Large),2563476562,881325230
+All.RQ9: Selective Outline Mode Speedup for F2 / F3.Polyglot Outline Extraction.Go Outline (Large),2416992187,2191521310
+All.RQ9: Selective Outline Mode Speedup for F2 / F3.Polyglot Outline Extraction.Rust Outline (Large),2490234375,1318057256
+All.RQ9: Selective Outline Mode Speedup for F2 / F3.Polyglot Outline Extraction.IngestOutlineSource (Large),70312500000,115548812736
+All.RQ10: v0.0.6-alpha Hardware-Speed Engines.Engine 1: SWAR FastScan.SWAR scanAsciiAndLineEndings (XL),457763671,451362548
+All.RQ10: v0.0.6-alpha Hardware-Speed Engines.Engine 1: SWAR FastScan.SWAR fastCanonicalizeBS (XL),402832031,123813528
+All.RQ10: v0.0.6-alpha Hardware-Speed Engines.Engine 1: SWAR FastScan.Standard Unicode canonicalizeText (XL),366210937,41926274
+All.RQ10: v0.0.6-alpha Hardware-Speed Engines.Engine 2: Fused Direct-to-Hash Streaming.fusedHashProgram F1 Direct (XL),29882812500,14911778324
+All.RQ10: v0.0.6-alpha Hardware-Speed Engines.Engine 2: Fused Direct-to-Hash Streaming.Standard 3-Pass F1 Compute (XL),32617187500,25393346968
+All.RQ10: v0.0.6-alpha Hardware-Speed Engines.Engine 2: Fused Direct-to-Hash Streaming.fusedHashDeclarations F2 Direct (XL),14648437500,24519882914
+"All.RQ10: v0.0.6-alpha Hardware-Speed Engines.Engine 3: Compact Binary Merkle Cache Index (CNTR v2).encodeBinaryCache (1,000 files)",8398437500,7019157134
+"All.RQ10: v0.0.6-alpha Hardware-Speed Engines.Engine 3: Compact Binary Merkle Cache Index (CNTR v2).decodeBinaryCache (1,000 files)",6152343750,4601408634
+All.RQ10: v0.0.6-alpha Hardware-Speed Engines.Engine 3: Compact Binary Merkle Cache Index (CNTR v2).lookupBinaryCache O(log N) Hit,2574920,1287164
+"All.RQ10: v0.0.6-alpha Hardware-Speed Engines.Engine 3: Compact Binary Merkle Cache Index (CNTR v2).Legacy JSON Aeson Decode (1,000 files)",61718750000,70128681944
+"All.RQ10: v0.0.6-alpha Hardware-Speed Engines.Engine 4: Dynamic Work-Stealing Parallel Scheduler.parMapChunks 1,000 Tasks",1647949218,713620130
+"All.RQ11: v0.0.7-alpha Ultra-Low Latency Architecture Engines.Engine 1: Radix-Directed Binary Cache (CNTR v3).lookupBinaryCache Radix Hit (1,000 files)",3719329,1508090
+All.RQ11: v0.0.7-alpha Ultra-Low Latency Architecture Engines.Engine 1: Radix-Directed Binary Cache (CNTR v3).encodeBinaryCache with Radix Directory,6054687500,1325918432
+"All.RQ11: v0.0.7-alpha Ultra-Low Latency Architecture Engines.Engine 1: Radix-Directed Binary Cache (CNTR v3).decodeBinaryCache v3 (1,000 files)",5615234375,2854480526
+All.RQ11: v0.0.7-alpha Ultra-Low Latency Architecture Engines.Engine 2: Flat Linear Arena AST.programToLinearAST Linearization (XL),1025390625,877394640
+All.RQ11: v0.0.7-alpha Ultra-Low Latency Architecture Engines.Engine 2: Flat Linear Arena AST.fusedHashLinearAST Direct Arena Hash (XL),36718750000,28013739130
+All.RQ11: v0.0.7-alpha Ultra-Low Latency Architecture Engines.Engine 3: SWAR Direct-to-IR FastPython Parser.parseFastPythonByteString Direct (XL),66406250000,80610250588
+All.RQ11: v0.0.7-alpha Ultra-Low Latency Architecture Engines.Engine 3: SWAR Direct-to-IR FastPython Parser.parseFastPythonToArena Direct (XL),60937500000,84104106802
+"All.RQ11: v0.0.7-alpha Ultra-Low Latency Architecture Engines.Engine 4: Isomorphic Incremental Merkle DAG.buildMerkleDAG (1,000 files)",5175781250,2417748500
+All.RQ11: v0.0.7-alpha Ultra-Low Latency Architecture Engines.Engine 4: Isomorphic Incremental Merkle DAG.merkleDAGRootHash Root Evaluation,12200,6692
+"All.RQ11: v0.0.7-alpha Ultra-Low Latency Architecture Engines.Engine 4: Isomorphic Incremental Merkle DAG.diffMerkleDAG (1 delta in 1,000 files)",3906250000,1762650460
+"All.RQ11: v0.0.7-alpha Ultra-Low Latency Architecture Engines.Engine 5: SwissTable Open-Addressing Interning.swissInternBS 1,000 Symbols",14453125000,14038314270
+All.RQ11: v0.0.7-alpha Ultra-Low Latency Architecture Engines.Engine 5: SwissTable Open-Addressing Interning.swissLookupBS Hit,39860,11780
+All.RQ11: v0.0.7-alpha Ultra-Low Latency Architecture Engines.Engine 5: SwissTable Open-Addressing Interning.swissResolveId Inverse Lookup,20302,20884
+All.RQ12: v0.0.9-alpha Whole-Repo Intelligence & Verification.Engine 1: Whole-Repo Call Graph (F_WCG).buildWholeRepoCallGraph (10 modules),14843750000,14038314270
+All.RQ12: v0.0.9-alpha Whole-Repo Intelligence & Verification.Engine 1: Whole-Repo Call Graph (F_WCG).computeFWCG (10 modules),10937500000,6145693080
+All.RQ12: v0.0.9-alpha Whole-Repo Intelligence & Verification.Engine 2: Whole-Repo Inter-Procedural Data-Flow (F_WDF).buildWholeRepoDataFlow (10 modules),13769531250,7019157134
+All.RQ12: v0.0.9-alpha Whole-Repo Intelligence & Verification.Engine 2: Whole-Repo Inter-Procedural Data-Flow (F_WDF).computeFWDF (10 modules),10839843750,9202817268
+All.RQ12: v0.0.9-alpha Whole-Repo Intelligence & Verification.Engine 3: Semantic Change Impact Slicing (CIA).classifySeverity (Interface Mutation),52154,26894
+All.RQ12: v0.0.9-alpha Whole-Repo Intelligence & Verification.Engine 3: Semantic Change Impact Slicing (CIA).computeImpactSlice (10 modules),363159179,342179542
+All.RQ12: v0.0.9-alpha Whole-Repo Intelligence & Verification.Engine 4: Structural Type Contract Invariance (F_T).extractTypeContracts (XL),7915496,5148660
+All.RQ12: v0.0.9-alpha Whole-Repo Intelligence & Verification.Engine 4: Structural Type Contract Invariance (F_T).computeFT (XL),129699707,89202516
+"All.RQ12: v0.0.9-alpha Whole-Repo Intelligence & Verification.Engine 5: Memory-Mapped Paged Radix Cache (CNTR v5).encodeBinaryCacheV5 (1,000 files)",33203125000,31570484756
+"All.RQ12: v0.0.9-alpha Whole-Repo Intelligence & Verification.Engine 5: Memory-Mapped Paged Radix Cache (CNTR v5).decodeBinaryCacheV5 (1,000 files)",5615234375,3946310594
+All.RQ12: v0.0.9-alpha Whole-Repo Intelligence & Verification.Engine 5: Memory-Mapped Paged Radix Cache (CNTR v5).lookupBinaryCacheV5 Hit,31661987,15476690
+All.RQ12: v0.0.9-alpha Whole-Repo Intelligence & Verification.Engine 6: Metamorphic Mutation & Verification.verifyMetamorphicProgramTransform (XL),387500000000,224613028338
+All.RQ12: v0.0.9-alpha Whole-Repo Intelligence & Verification.Engine 6: Metamorphic Mutation & Verification.verifyProgramMutation (XL),440625000000,504121525526
+All.RQ12: v0.0.9-alpha Whole-Repo Intelligence & Verification.Engine 6: Metamorphic Mutation & Verification.runMetamorphicSuite (Polyglot Corpus),192187500000,119294226598
+"All.RQ13: v0.2.0 Unboxed CSR Graph Engine.Engine 1: CSR Construction & Query.buildCSRGraph (100 nodes, 500 edges)",108337402,116252606
+All.RQ13: v0.2.0 Unboxed CSR Graph Engine.Engine 1: CSR Construction & Query.csrHasEdge Binary Search (Hit),21047,3390
+All.RQ13: v0.2.0 Unboxed CSR Graph Engine.Engine 1: CSR Construction & Query.transposeCSR Linear Transpose,50735473,71774178
+All.RQ13: v0.2.0 Unboxed CSR Graph Engine.Engine 1: CSR Construction & Query.tarjanSCC Cycle Detection,27084350,27418582
+All.RQ13: v0.2.0 Unboxed CSR Graph Engine.Engine 1: CSR Construction & Query.condenseSCC Canonical DAG,57220458,44601258
+All.RQ13: v0.2.0 Unboxed CSR Graph Engine.Engine 1: CSR Construction & Query.forwardReachabilityCone (100 nodes),4196166,1508090
+All.RQ13: v0.2.0 Unboxed CSR Graph Engine.Engine 2: Whole-Repo CSR Synthesis.buildCSRCallGraph (10 modules),9863281250,6582425108
+All.RQ13: v0.2.0 Unboxed CSR Graph Engine.Engine 2: Whole-Repo CSR Synthesis.buildCSRDataFlow (10 modules),11816406250,9202817268
+"All.RQ14: v0.2.0 CNTR\x06 Zero-Copy Memory-Mapped Slab Cache.encodeSlabV6Binary (1,000 files)",16601562500,12259941456
+"All.RQ14: v0.2.0 CNTR\x06 Zero-Copy Memory-Mapped Slab Cache.decodeSlabV6Binary (1,000 files)",4394531250,1762650460
+All.RQ14: v0.2.0 CNTR\x06 Zero-Copy Memory-Mapped Slab Cache.lookupSlabBinaryBS Zero-Copy Warm Hit,2002716,2246780
+All.RQ14: v0.2.0 CNTR\x06 Zero-Copy Memory-Mapped Slab Cache.encodeCSRGraph Binary Serialization,24986267,9444330
+All.RQ14: v0.2.0 CNTR\x06 Zero-Copy Memory-Mapped Slab Cache.decodeCSRGraph Binary Deserialization,232,38
+All.RQ15: v0.2.0 SIMD FastScan & Chase-Lev Work-Stealing.Engine 1: 256-Bit Hardware SIMD Scan.scanSourceSIMD 256-Bit (XL),360107421,55574150
+All.RQ15: v0.2.0 SIMD FastScan & Chase-Lev Work-Stealing.Engine 1: 256-Bit Hardware SIMD Scan.isPureAsciiUnixSIMD FastPath (XL),469970703,384105816
+All.RQ15: v0.2.0 SIMD FastScan & Chase-Lev Work-Stealing.Engine 1: 256-Bit Hardware SIMD Scan.fastCanonicalizeSIMD (XL),592041015,657063334
+All.RQ15: v0.2.0 SIMD FastScan & Chase-Lev Work-Stealing.Engine 2: Chase-Lev Lock-Free Work-Stealing.Chase-Lev Deque Push/Pop/Steal,13542175,6001652
+"All.RQ15: v0.2.0 SIMD FastScan & Chase-Lev Work-Stealing.Engine 2: Chase-Lev Lock-Free Work-Stealing.parProcessWorkStealing (1,000 tasks)",1135253906,386071110
+All.RQ15: v0.2.0 SIMD FastScan & Chase-Lev Work-Stealing.Engine 3: Localized Incremental Graph Delta.spliceCSREdges Localized Invalidation,55694580,27418582
+All.RQ15: v0.2.0 SIMD FastScan & Chase-Lev Work-Stealing.Engine 3: Localized Incremental Graph Delta.incrementalUpdateWholeRepoGraphs (10 modules),25000000000,10544458056
+All.RQ16: v0.3.0 Bound Alpha-Canonicalization & CFG RPO.canonicalizeAlphaProgram (Medium),518798828,356810064
+All.RQ16: v0.3.0 Bound Alpha-Canonicalization & CFG RPO.canonicalizeAlphaProgram (XL),11328125000,2651836866
+All.RQ16: v0.3.0 Bound Alpha-Canonicalization & CFG RPO.canonicalizeCFGRPO (XL),20019531250,23178242128
+All.RQ17: v0.3.0 Algebraic Normalization & CSR Batch CIA 2.0.normalizeAlgebraicProgram (Medium),903320312,1095760654
+All.RQ17: v0.3.0 Algebraic Normalization & CSR Batch CIA 2.0.normalizeAlgebraicProgram (XL),9375000000,4835497000
+All.RQ17: v0.3.0 Algebraic Normalization & CSR Batch CIA 2.0.computeImpactSliceCSR (10 modules),241088867,82869902
+All.RQ17: v0.3.0 Algebraic Normalization & CSR Batch CIA 2.0.computeBatchImpactSliceCSR (PR batch),164794921,130146144
+All.RQ18: v0.4.0 SlabV7 & Summary Synthesis.encodeSlabV7Binary (10 modules),671386718,902725098
+All.RQ18: v0.4.0 SlabV7 & Summary Synthesis.decodeSlabV7Binary (10 modules),216674804,205700784
+All.RQ18: v0.4.0 SlabV7 & Summary Synthesis.lookupSlabV7BinaryBS (Warm Hit),6008148,3427322
+All.RQ18: v0.4.0 SlabV7 & Summary Synthesis.buildWholeRepoCallGraphFromSummaries (10 mods),112915039,34611012
+All.RQ18: v0.4.0 SlabV7 & Summary Synthesis.buildWholeRepoDataFlowFromSummaries (10 mods),65612792,20717474
+All.RQ19: v0.4.0 Stateless AI Harness Sub-Versioning (canontra snap).diffFileBundles (9-tier bundle comparison),733137,588350
+"All.RQ19: v0.4.0 Stateless AI Harness Sub-Versioning (canontra snap).computeFileDeltas (1,000 files, 1 dirty)",1733398437,1208874250
+All.RQ19: v0.4.0 Stateless AI Harness Sub-Versioning (canontra snap).classifySnapDeltas (dirty delta triage),19930,3390
+"All.RQ19: v0.4.0 Stateless AI Harness Sub-Versioning (canontra snap).parseGuardTiers (F2,F3,F_T)",733137,241822
+All.RQ19: v0.4.0 Stateless AI Harness Sub-Versioning (canontra snap).matchesGlob (**/*.py),5865097,7905532

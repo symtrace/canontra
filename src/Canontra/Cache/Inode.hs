@@ -19,11 +19,11 @@ import System.Directory (doesFileExist, getFileSize, getModificationTime)
 data FileMetadata = FileMetadata
   { fmPath  :: FilePath
   , fmSize  :: Integer
-  , fmMtime :: Integer -- POSIX seconds integer
+  , fmMtime :: Integer -- POSIX nanoseconds integer
   } deriving stock (Eq, Show, Generic)
   deriving anyclass (NFData)
 
--- | Extract file size and modification time for a file path.
+-- | Extract file size and nanosecond-resolution modification time for a file path.
 getFileMetadata :: FilePath -> IO (Maybe FileMetadata)
 getFileMetadata path = do
   exists <- doesFileExist path
@@ -32,8 +32,8 @@ getFileMetadata path = do
     else do
       sz <- getFileSize path
       mtime <- getModificationTime path
-      let posixMtime = round (utcTimeToPOSIXSeconds mtime)
-      pure $ Just (FileMetadata path sz posixMtime)
+      let posixNanos = floor (utcTimeToPOSIXSeconds mtime * 1000000000)
+      pure $ Just (FileMetadata path sz posixNanos)
 
 -- | Check if metadata matches existing cached metadata.
 isMetadataUnchanged :: FileMetadata -> FileMetadata -> Bool

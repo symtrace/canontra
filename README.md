@@ -2,11 +2,13 @@
 
 Deterministic Polyglot Program Identity and Semantic Graph Engine
 
-Version: v0.3.0.0 (Release v0.3.0)
+Version: v0.4.0.0 (Release v0.4.0)
 
 Open-source research project by [Jash Thakkar](https://github.com/JashT14) & SymtraceLabs
 
 Repository: <https://github.com/symtrace/canontra>
+
+Documentation: <https://canontra-docs.vercel.app/>
 
 ## What is Canontra?
 
@@ -30,7 +32,27 @@ Canontra solves this problem. It looks past surface-level formatting, comments, 
 
 Canontra works across five major programming languages: Python, JavaScript, TypeScript, Go, and Rust.
 
-## What's New in v0.3.0
+## What's New in v0.4.0
+
+The v0.4.0 release delivers ultra-low-latency warm scanning, deepened multi-language semantic accuracy, and a stateless semantic sub-versioning engine (`canontra snap`, Alpha) designed for AI coding harnesses:
+
+* **Stateless AI Harness Semantic Sub-Versioning (`canontra snap`, Alpha)**: Zero-daemon, zero-`.git`-mutation checkpoints stored under `.canontra/snaps/` with content-addressed SHA-256 `F0` blobs, strict path-containment and SHA-256 preflight rollback, 9-tier delta classification (`no_change`, `semantic_noop`, `internal_logic`, `contract_change`), and CI/harness policy gates (`canontra snap guard`):
+
+  ```bash
+  canontra snap init --json
+  canontra snap mark --label "refactor-step" --agent "harness" --skip-noop --json
+  canontra snap diff snap_0 HEAD --compact --json
+  canontra snap guard --against snap_0 --forbid F2,F3,F_T --json
+  canontra snap rewind snap_0 --dry-run --json
+  canontra snap log -n 10 --json
+  canontra snap gc --keep-last 25 --json
+  ```
+
+  > **Alpha Status Note**: `canontra snap` (`schema_version: "0.1-alpha"`) is currently in **Alpha**. CLI options and JSON output fields are local-only and experimental while agent harness integrations mature. See [HARNESS.md](HARNESS.md) for the complete specification, security model, and examples.
+* **Ultra-Low-Latency Pipeline & `CNTR\x07` Incremental Binary Slab (`Canontra.Cache.SlabV7`)**: Direct UTF-8 ByteString lexing without intermediate `String`/`Text` unpacking, single-pass IR/normalization fusion, and paged `CNTR\x07` caches protected by IEEE 802.3 CRC32 verification.
+* **Hardened Multi-Language Type Contracts ($F_T$) & Graph Precision**: Fixed-width scalar ABI distinction, mutability qualifiers, tuple/array shape preservation, float/boolean normalization guards, Lengauer-Tarjan CFG dominator canonicalization, and cross-file Go package and TypeScript/JS barrel module resolution.
+
+<!-- ## What's New in v0.3.0
 
 The v0.3.0 release deepens Canontra's semantic invariance across local variable renaming, algebraic laws, control-flow branch inversions, generic type contracts, and multi-file PR impact slicing:
 
@@ -38,7 +60,7 @@ The v0.3.0 release deepens Canontra's semantic invariance across local variable 
 * **Commutative & Associative Algebraic Normal Form (`Canontra.Normalize.Algebraic`)**: Pure commutative expressions (`a + b` vs `b + a`, `x * y` vs `y * x`, `a == b` vs `b == a`), relational duals (`b > a` vs `a < b`, `b >= a` vs `a <= b`), and unordered set/dict literals (`{1, 2, 3}` vs `{3, 1, 2}`) normalize to identical canonical forms without reordering impure function calls.
 * **CFG Dominator-Tree & Reverse Post-Order Canonicalization (`Canontra.Analysis.CFGCanonical`)**: Branch inversions (`if not cond: B else: A` vs `if cond: A else: B`), early-exit guard clauses, and unreachable statements after `return`/`raise` normalize to identical $F_{CF}$ and $F_1$ digests.
 * **Deepened Structural Type Contract ($F_T$) Lattice**: Nested union/intersection flattening (`(A | B) | C` == `C | (B | A)`), positional de Bruijn generic type parameter normalization (`interface Store<K, V>` == `interface Store<Key, Val>`), and structural record field sorting across Python, TypeScript, Go, and Rust.
-* **CSR-Native Multi-File PR Batch Change Impact Analysis (`canontra impact --pr-base <ref>`)**: Computes joint backward reachability cones over unboxed CSR graphs in under 50 microseconds and emits ready-to-run test commands for `pytest`, `jest`, `go test`, and `cargo test`.
+* **CSR-Native Multi-File PR Batch Change Impact Analysis (`canontra impact --pr-base <ref>`)**: Computes joint backward reachability cones over unboxed CSR graphs in under 50 microseconds and emits ready-to-run test commands for `pytest`, `jest`, `go test`, and `cargo test`. -->
 <!-- 
 ## What's New in v0.2.0
 
@@ -313,7 +335,7 @@ canontra export src/service.ts --format dot -o callgraph.dot
 
 ### 7. Manage the Local Build Cache (`canontra cache`)
 
-Canontra includes an ultra-fast local binary cache (`.canontra/cache.bin`) that remembers file fingerprints in compact, cache-aligned records. It delivers sub-microsecond warm lookups (< 500 ns per file) and features isolated 4KB page CRC32 checksums for automatic self-healing against corrupted files:
+Canontra includes a `CNTR\x07` incremental binary slab cache (`.canontra/cache.bin`) persisting file fingerprints and per-file `FileGraphSummary` metadata in 4KB CRC32-protected pages for fast warm lookups and incremental graph synthesis:
 
 View cache statistics and hit rates:
 
@@ -350,9 +372,26 @@ canontra completions fish > ~/.config/fish/completions/canontra.fish
 canontra completions powershell >> $PROFILE
 ```
 
+### 9. Stateless AI Harness Sub-Versioning (`canontra snap` - Alpha)
+
+> **Alpha Notice**: `canontra snap` (`schema_version: "0.1-alpha"`, `stability: "alpha"`) is an experimental local sub-versioning engine for AI coding harnesses; see [HARNESS.md](HARNESS.md) for full details.
+
+Capture turn-by-turn semantic checkpoints under `.canontra/snaps/`, verify tier invariants with `snap guard`, inspect compact symbol deltas with `snap diff`, and safely rewind via preflight SHA-256 verification without creating Git WIP commits or background daemons:
+
+```bash
+canontra snap init --json
+canontra snap mark --label "step-1" --agent "harness" --skip-noop --json
+canontra snap guard --against snap_0 --forbid F2,F3,F_T --json
+canontra snap rewind snap_0 --dry-run --json
+```
+
 ## Where is Canontra Used?
 
 Canontra is designed for modern development workflows and infrastructure:
+
+### AI Coding Agent Harnesses (Alpha)
+
+AI coding tools and local refactoring harnesses use `canontra snap` to checkpoint workspace edits between turns, detect `semantic_noop` formatting churn, reject unintended public API mutations with `snap guard`, and execute preflight-verified rollbacks without touching `.git`. See [HARNESS.md](HARNESS.md).
 
 ### Smart CI/CD Build Caches
 
@@ -374,7 +413,9 @@ When updating external open-source packages, security teams can use Canontra to 
 
 Explore the rest of the documentation for full technical details:
 
+* [Online Documentation](https://canontra-docs.vercel.app/): Official Canontra documentation website (quickstart, CLI reference, language conformance, guides, and benchmarks).
 * [CHANGELOG.md](CHANGELOG.md): Complete release history, version notes, and PVP conformance.
+* [HARNESS.md](HARNESS.md): Alpha specification and usage guide for `canontra snap` stateless AI harness sub-versioning.
 * [benchmarkReport.md](benchmarkReport.md): Empirical benchmark report, multi-tool comparative evaluation, and whole-repository graph synthesis evaluation across 15 production repositories.
 * [BENCHMARKS.md](BENCHMARKS.md): Performance benchmarks, latency measurements, and throughput statistics across supported languages.
 * [REAL_WORLD_BENCHMARKS.md](REAL_WORLD_BENCHMARKS.md): Empirical reproduction runbook and evaluation methodology across real-world open-source repositories.

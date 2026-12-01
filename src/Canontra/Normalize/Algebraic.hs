@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -20,6 +21,8 @@ module Canontra.Normalize.Algebraic
   , normalizeBinaryExpr
   , normalizeCollectionLiteral
   , isProvablyPureExpr
+  , isNonTrappingPureExpr
+  , containsFloatOperand
   , isCommutativeOp
   , hashExprB
   ) where
@@ -56,13 +59,23 @@ import Canontra.IR.Program
 
 -- | Compute a deterministic 64-bit FNV-1a hash of an 'Expr' for canonical ordering.
 hashExprB :: Expr -> Word64
-hashExprB = fnv1aHash64 . canonicalizeExpr
-  where
-    fnv1aHash64 :: BS.ByteString -> Word64
-    fnv1aHash64 =
-      BS.foldl'
-        (\h b -> (h `xor` fromIntegral b) * 1099511628211)
-        14695981039346656037
+hashExprB = fst . exprCanonicalKey
+
+-- | Compute both the 64-bit FNV-1a hash and exact canonical ByteString once
+-- for Schwartzian sorting with collision-proof deterministic tie-breaking.
+{-# INLINE exprCanonicalKey #-}
+exprCanonicalKey :: Expr -> (Word64, BS.ByteString)
+exprCanonicalKey e =
+  let !bs = canonicalizeExpr e
+      !h = fnv1aHash64 bs
+  in (h, bs)
+
+{-# INLINE fnv1aHash64 #-}
+fnv1aHash64 :: BS.ByteString -> Word64
+fnv1aHash64 =
+  BS.foldl'
+    (\ !h !b -> (h `xor` fromIntegral b) * 1099511628211)
+    14695981039346656037
 
 -- | Check whether an expression is provably pure (free of function calls,
 -- method invocations, walrus assignments, await, yield, or macro invocations).
@@ -81,6 +94,31 @@ isProvablyPureExpr = \case
   ExprNullish e1 e2     -> isProvablyPureExpr e1 && isProvablyPureExpr e2
   ExprSubscript e1 e2   -> isProvablyPureExpr e1 && isProvablyPureExpr e2
   ExprTernary c t f     -> isProvablyPureExpr c && isProvablyPureExpr t && isProvablyPureExpr f
+  _                     -> False
+
+-- | Check whether an expression is provably pure AND cannot trap on division/modulo/attr/subscript.
+-- Used to guard short-circuit boolean commutativity and De Morgan canonicalization.
+isNonTrappingPureExpr :: Expr -> Bool
+isNonTrappingPureExpr = \case
+  ExprLit _             -> True
+  ExprId _              -> True
+  ExprUnary _ e         -> isNonTrappingPureExpr e
+  ExprBinary op e1 e2   ->
+    not (op `elem` [OpDiv, OpFloorDiv, OpMod, OpPow])
+      && isNonTrappingPureExpr e1
+      && isNonTrappingPureExpr e2
+  _                     -> False
+
+-- | Check whether an expression contains any IEEE-754 floating-point literal,
+-- preventing associative re-association while still permitting 2-operand commutativity.
+containsFloatOperand :: Expr -> Bool
+containsFloatOperand = \case
+  ExprLit (LitFloat _)  -> True
+  ExprUnary _ e         -> containsFloatOperand e
+  ExprBinary _ e1 e2    -> containsFloatOperand e1 || containsFloatOperand e2
+  ExprTernary c t f     -> containsFloatOperand c || containsFloatOperand t || containsFloatOperand f
+  ExprTuple es          -> any containsFloatOperand es
+  ExprList es           -> any containsFloatOperand es
   _                     -> False
 
 -- | Check whether an expression is a string, bytes, or sequence literal for
@@ -249,89 +287,132 @@ normalizeAlgebraicStmt = \case
       SelectDefault     -> SelectDefault
 
 -- | Recursively canonicalize an 'Expr' bottom-up using algebraic identities.
+-- Computes expression purity bottom-up in O(N) total time instead of O(N^2) rescans,
+-- and uses Schwartzian transform with canonical byte tie-breaking for sorting.
 normalizeAlgebraicExpr :: Expr -> Expr
-normalizeAlgebraicExpr = \case
-  ExprLit lit -> ExprLit lit
-  ExprId ident -> ExprId ident
+normalizeAlgebraicExpr = fst . normalizeAlgebraicExprWithPurity
+
+normalizeAlgebraicExprWithPurity :: Expr -> (Expr, Bool)
+normalizeAlgebraicExprWithPurity = \case
+  ExprLit lit -> (ExprLit lit, True)
+  ExprId ident -> (ExprId ident, True)
   ExprBinary op lhs rhs ->
-    let lhs' = normalizeAlgebraicExpr lhs
-        rhs' = normalizeAlgebraicExpr rhs
-    in normalizeBinaryExpr op lhs' rhs'
+    let !(lhs', pL) = normalizeAlgebraicExprWithPurity lhs
+        !(rhs', pR) = normalizeAlgebraicExprWithPurity rhs
+        !res = normalizeBinaryExprWithPurity op (lhs', pL) (rhs', pR)
+    in (res, pL && pR)
   ExprUnary op operand ->
-    let op' = normalizeAlgebraicExpr operand
-    in case (op, op') of
-         (OpNot, ExprUnary OpNot inner) -> inner
-         _                              -> ExprUnary op op'
+    let !(op', pO) = normalizeAlgebraicExprWithPurity operand
+        !res = case (op, op') of
+                 (OpNot, ExprUnary OpNot inner) -> inner
+                 (OpNot, ExprBinary OpAnd a b)
+                   | isNonTrappingPureExpr a && isNonTrappingPureExpr b ->
+                       normalizeBinaryExprWithPurity OpOr (negatePure a, True) (negatePure b, True)
+                 (OpNot, ExprBinary OpOr a b)
+                   | isNonTrappingPureExpr a && isNonTrappingPureExpr b ->
+                       normalizeBinaryExprWithPurity OpAnd (negatePure a, True) (negatePure b, True)
+                 _ -> ExprUnary op op'
+    in (res, pO)
+    where
+      negatePure (ExprUnary OpNot inner) = inner
+      negatePure x                        = ExprUnary OpNot x
   ExprCall callee args kwArgs ->
-    ExprCall
-      (normalizeAlgebraicExpr callee)
-      (map normalizeAlgebraicExpr args)
-      [(k, normalizeAlgebraicExpr v) | (k, v) <- kwArgs]
+    let !callee' = normalizeAlgebraicExpr callee
+        !args' = map normalizeAlgebraicExpr args
+        !kwArgs' = [(k, normalizeAlgebraicExpr v) | (k, v) <- kwArgs]
+    in (ExprCall callee' args' kwArgs', False)
   ExprLambda params body ->
-    ExprLambda params (normalizeAlgebraicExpr body)
+    (ExprLambda params (normalizeAlgebraicExpr body), False)
   ExprTernary cond thenE elseE ->
-    ExprTernary
-      (normalizeAlgebraicExpr cond)
-      (normalizeAlgebraicExpr thenE)
-      (normalizeAlgebraicExpr elseE)
+    let !(c', pC) = normalizeAlgebraicExprWithPurity cond
+        !(t', pT) = normalizeAlgebraicExprWithPurity thenE
+        !(e', pE) = normalizeAlgebraicExprWithPurity elseE
+    in (ExprTernary c' t' e', pC && pT && pE)
   ExprList items ->
-    ExprList (map normalizeAlgebraicExpr items)
+    let !normed = map normalizeAlgebraicExprWithPurity items
+    in (ExprList (map fst normed), all snd normed)
   ExprTuple items ->
-    ExprTuple (map normalizeAlgebraicExpr items)
+    let !normed = map normalizeAlgebraicExprWithPurity items
+    in (ExprTuple (map fst normed), all snd normed)
   ExprSet items ->
-    normalizeCollectionLiteral (ExprSet (map normalizeAlgebraicExpr items))
+    let !normed = map normalizeAlgebraicExprWithPurity items
+        !pureAll = all snd normed
+        !items' = map fst normed
+        !res = if pureAll
+                 then ExprSet (sortBySchwartzian items')
+                 else ExprSet items'
+    in (res, pureAll)
   ExprDict pairs ->
-    normalizeCollectionLiteral
-      (ExprDict [(normalizeAlgebraicExpr k, normalizeAlgebraicExpr v) | (k, v) <- pairs])
+    let !normed = [(normalizeAlgebraicExprWithPurity k, normalizeAlgebraicExprWithPurity v) | (k, v) <- pairs]
+        !pureAll = all (\((_, pk), (_, pv)) -> pk && pv) normed
+        !pairs' = [((k', v')) | ((k', _), (v', _)) <- normed]
+        !res = if pureAll
+                 then
+                   let decorated = [((exprCanonicalKey k, exprCanonicalKey v), (k, v)) | (k, v) <- pairs']
+                   in ExprDict (map snd (sortBy (comparing fst) decorated))
+                 else ExprDict pairs'
+    in (res, pureAll)
   ExprListComp elt comps ->
-    ExprListComp (normalizeAlgebraicExpr elt) (map normalizeComp comps)
+    (ExprListComp (normalizeAlgebraicExpr elt) (map normalizeComp comps), False)
   ExprSetComp elt comps ->
-    ExprSetComp (normalizeAlgebraicExpr elt) (map normalizeComp comps)
+    (ExprSetComp (normalizeAlgebraicExpr elt) (map normalizeComp comps), False)
   ExprGenerator elt comps ->
-    ExprGenerator (normalizeAlgebraicExpr elt) (map normalizeComp comps)
+    (ExprGenerator (normalizeAlgebraicExpr elt) (map normalizeComp comps), False)
   ExprDictComp kExpr vExpr comps ->
-    ExprDictComp
-      (normalizeAlgebraicExpr kExpr)
-      (normalizeAlgebraicExpr vExpr)
-      (map normalizeComp comps)
+    ( ExprDictComp
+        (normalizeAlgebraicExpr kExpr)
+        (normalizeAlgebraicExpr vExpr)
+        (map normalizeComp comps)
+    , False
+    )
   ExprAttr obj attr ->
-    ExprAttr (normalizeAlgebraicExpr obj) attr
+    let !(obj', pO) = normalizeAlgebraicExprWithPurity obj
+    in (ExprAttr obj' attr, pO)
   ExprOptChain obj attr ->
-    ExprOptChain (normalizeAlgebraicExpr obj) attr
+    let !(obj', pO) = normalizeAlgebraicExprWithPurity obj
+    in (ExprOptChain obj' attr, pO)
   ExprNullish lhs rhs ->
-    ExprNullish (normalizeAlgebraicExpr lhs) (normalizeAlgebraicExpr rhs)
+    let !(lhs', pL) = normalizeAlgebraicExprWithPurity lhs
+        !(rhs', pR) = normalizeAlgebraicExprWithPurity rhs
+    in (ExprNullish lhs' rhs', pL && pR)
   ExprSubscript obj idx ->
-    ExprSubscript (normalizeAlgebraicExpr obj) (normalizeAlgebraicExpr idx)
+    let !(obj', pO) = normalizeAlgebraicExprWithPurity obj
+        !(idx', pI) = normalizeAlgebraicExprWithPurity idx
+    in (ExprSubscript obj' idx', pO && pI)
   ExprSlice mLower mUpper mStep ->
-    ExprSlice
-      (fmap normalizeAlgebraicExpr mLower)
-      (fmap normalizeAlgebraicExpr mUpper)
-      (fmap normalizeAlgebraicExpr mStep)
+    ( ExprSlice
+        (fmap normalizeAlgebraicExpr mLower)
+        (fmap normalizeAlgebraicExpr mUpper)
+        (fmap normalizeAlgebraicExpr mStep)
+    , False
+    )
   ExprAwait operand ->
-    ExprAwait (normalizeAlgebraicExpr operand)
+    (ExprAwait (normalizeAlgebraicExpr operand), False)
   ExprYield mOperand ->
-    ExprYield (fmap normalizeAlgebraicExpr mOperand)
+    (ExprYield (fmap normalizeAlgebraicExpr mOperand), False)
   ExprYieldFrom operand ->
-    ExprYieldFrom (normalizeAlgebraicExpr operand)
+    (ExprYieldFrom (normalizeAlgebraicExpr operand), False)
   ExprStarred operand ->
-    ExprStarred (normalizeAlgebraicExpr operand)
+    (ExprStarred (normalizeAlgebraicExpr operand), False)
   ExprKwStarred operand ->
-    ExprKwStarred (normalizeAlgebraicExpr operand)
+    (ExprKwStarred (normalizeAlgebraicExpr operand), False)
   ExprWalrus name val ->
-    ExprWalrus name (normalizeAlgebraicExpr val)
+    (ExprWalrus name (normalizeAlgebraicExpr val), False)
   ExprFormattedString parts ->
-    ExprFormattedString (map normalizeFPart parts)
+    (ExprFormattedString (map normalizeFPart parts), False)
   ExprChanRecv ch ->
-    ExprChanRecv (normalizeAlgebraicExpr ch)
+    (ExprChanRecv (normalizeAlgebraicExpr ch), False)
   ExprTryOp operand ->
-    ExprTryOp (normalizeAlgebraicExpr operand)
+    (ExprTryOp (normalizeAlgebraicExpr operand), False)
   ExprJSX tag attrs children ->
-    ExprJSX
-      tag
-      [(k, normalizeAlgebraicExpr v) | (k, v) <- attrs]
-      (map normalizeAlgebraicExpr children)
+    ( ExprJSX
+        tag
+        [(k, normalizeAlgebraicExpr v) | (k, v) <- attrs]
+        (map normalizeAlgebraicExpr children)
+    , False
+    )
   ExprMacroCall name args ->
-    ExprMacroCall name (map normalizeAlgebraicExpr args)
+    (ExprMacroCall name (map normalizeAlgebraicExpr args), False)
   where
     normalizeComp (CompFor tgt iter ifs) =
       CompFor
@@ -342,64 +423,92 @@ normalizeAlgebraicExpr = \case
       FStringText txt -> FStringText txt
       FStringExpr e mC mS -> FStringExpr (normalizeAlgebraicExpr e) mC mS
 
+-- | Schwartzian decorate-sort-undecorate over 'Expr' with FNV-1a + canonical byte tie-break.
+sortBySchwartzian :: [Expr] -> [Expr]
+sortBySchwartzian xs =
+  let decorated = [(exprCanonicalKey e, e) | e <- xs]
+  in map snd (sortBy (comparing fst) decorated)
+
 -- | Normalize a binary expression (assuming children are already normalized):
 --   1. Relational duals: @b > a -> a < b@, @b >= a -> a <= b@ (when pure)
 --   2. Associative + commutative flattening and sorting for @+, *, &, |, ^@ (when pure)
 --   3. Commutative sorting for @==, !=@ (when pure)
 normalizeBinaryExpr :: Op -> Expr -> Expr -> Expr
-normalizeBinaryExpr op e1 e2 = case op of
+normalizeBinaryExpr op e1 e2 =
+  normalizeBinaryExprWithPurity op (e1, isProvablyPureExpr e1) (e2, isProvablyPureExpr e2)
+
+normalizeBinaryExprWithPurity :: Op -> (Expr, Bool) -> (Expr, Bool) -> Expr
+normalizeBinaryExprWithPurity op (e1, p1) (e2, p2) = case op of
   OpGt
-    | isProvablyPureExpr e1 && isProvablyPureExpr e2 ->
-        ExprBinary OpLt e2 e1
-    | otherwise ->
-        ExprBinary OpGt e1 e2
+    | p1 && p2 -> ExprBinary OpLt e2 e1
+    | otherwise -> ExprBinary OpGt e1 e2
 
   OpGtE
-    | isProvablyPureExpr e1 && isProvablyPureExpr e2 ->
-        ExprBinary OpLtE e2 e1
-    | otherwise ->
-        ExprBinary OpGtE e1 e2
+    | p1 && p2 -> ExprBinary OpLtE e2 e1
+    | otherwise -> ExprBinary OpGtE e1 e2
 
   _
-    | isAssociativeCommutativeOp op && canCommute op e1 e2 ->
-        let terms = flattenAssocOp op e1 ++ flattenAssocOp op e2
-            sortedTerms = sortBy (comparing hashExprB) terms
+    | (op == OpAdd || op == OpMul)
+        && canCommute op e1 p1 e2 p2
+        && (containsFloatOperand e1 || containsFloatOperand e2) ->
+        -- IEEE-754 float safety: allow 2-operand commutativity only, never re-associate (a + b) + c
+        if exprCanonicalKey e1 <= exprCanonicalKey e2
+          then ExprBinary op e1 e2
+          else ExprBinary op e2 e1
+    | (op == OpAnd || op == OpOr)
+        && p1 && p2
+        && isNonTrappingPureExpr e1
+        && isNonTrappingPureExpr e2 ->
+        let terms = flattenPureBool op e1 ++ flattenPureBool op e2
+            sortedTerms = sortBySchwartzian terms
         in case sortedTerms of
              (t:ts) -> foldl (ExprBinary op) t ts
              []     -> ExprBinary op e1 e2
-    | isCommutativeOp op && canCommute op e1 e2 ->
-        if hashExprB e1 <= hashExprB e2
+    | isAssociativeCommutativeOp op && canCommute op e1 p1 e2 p2 ->
+        let terms = flattenAssocOp op e1 ++ flattenAssocOp op e2
+            sortedTerms = sortBySchwartzian terms
+        in case sortedTerms of
+             (t:ts) -> foldl (ExprBinary op) t ts
+             []     -> ExprBinary op e1 e2
+    | isCommutativeOp op && canCommute op e1 p1 e2 p2 ->
+        if exprCanonicalKey e1 <= exprCanonicalKey e2
           then ExprBinary op e1 e2
           else ExprBinary op e2 e1
     | otherwise ->
         ExprBinary op e1 e2
   where
-    canCommute OpAdd a b =
-      isProvablyPureExpr a
-      && isProvablyPureExpr b
-      && not (isConcatenationOperand a)
-      && not (isConcatenationOperand b)
-    canCommute _ a b =
-      isProvablyPureExpr a && isProvablyPureExpr b
+    canCommute OpAdd a pa b pb =
+      pa && pb && not (isConcatenationOperand a) && not (isConcatenationOperand b)
+    canCommute _ _ pa _ pb = pa && pb
 
     flattenAssocOp targetOp expr = case expr of
       ExprBinary innerOp a b
-        | innerOp == targetOp && canCommute targetOp a b ->
+        | innerOp == targetOp
+            && canCommute targetOp a True b True
+            && not (containsFloatOperand a || containsFloatOperand b) ->
             flattenAssocOp targetOp a ++ flattenAssocOp targetOp b
       _ -> [expr]
 
+    flattenPureBool targetOp expr = case expr of
+      ExprBinary innerOp a b
+        | innerOp == targetOp && isNonTrappingPureExpr a && isNonTrappingPureExpr b ->
+            flattenPureBool targetOp a ++ flattenPureBool targetOp b
+      _ -> [expr]
+
 -- | Normalize unordered collection literals ('ExprSet' and 'ExprDict') by sorting
--- elements/entries by their canonical FNV-1a structural hash when all elements are pure.
+-- elements/entries by their canonical FNV-1a structural hash (with byte tie-break)
+-- when all elements are pure.
 normalizeCollectionLiteral :: Expr -> Expr
 normalizeCollectionLiteral = \case
   ExprSet items
     | all isProvablyPureExpr items ->
-        ExprSet (sortBy (comparing hashExprB) items)
+        ExprSet (sortBySchwartzian items)
     | otherwise ->
         ExprSet items
   ExprDict pairs
     | all (\(k, v) -> isProvablyPureExpr k && isProvablyPureExpr v) pairs ->
-        ExprDict (sortBy (comparing (\(k, v) -> (hashExprB k, hashExprB v))) pairs)
+        let decorated = [((exprCanonicalKey k, exprCanonicalKey v), (k, v)) | (k, v) <- pairs]
+        in ExprDict (map snd (sortBy (comparing fst) decorated))
     | otherwise ->
         ExprDict pairs
   other -> other

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Canontra v0.1.0 Direct Production Installer (Linux & macOS)
+# Canontra v0.4.0 Direct Production Installer (Linux & macOS)
 # Deterministic, Multi-Tier Polyglot Program Identity & Semantic Graph Engine
 # https://github.com/symtrace/canontra
 # ==============================================================================
 set -euo pipefail
 
-VERSION="v0.1.0"
+VERSION="v0.4.0"
 REPO="symtrace/canontra"
 INSTALL_DIR="${CANONTRA_INSTALL_DIR:-$HOME/.local/bin}"
 CONFIG_PATH=true
@@ -17,35 +17,32 @@ DRY_RUN=false
 # Terminal capability & color setup
 if [ -t 1 ] && [ "${TERM:-}" != "dumb" ]; then
   INTERACTIVE=true
-  BOLD='\033[1m'
-  DIM='\033[2m'
-  GREEN='\033[0;32m'
-  BLUE='\033[0;34m'
-  CYAN='\033[0;36m'
-  MAGENTA='\033[0;35m'
-  YELLOW='\033[0;33m'
-  RED='\033[0;31m'
-  NC='\033[0m'
+  BOLD=$'\033[1m'
+  DIM=$'\033[2m'
+  GREEN=$'\033[0;32m'
+  CYAN=$'\033[0;36m'
+  YELLOW=$'\033[0;33m'
+  RED=$'\033[0;31m'
+  NC=$'\033[0m'
 else
   INTERACTIVE=false
   BOLD=''
   DIM=''
   GREEN=''
-  BLUE=''
   CYAN=''
-  MAGENTA=''
   YELLOW=''
   RED=''
   NC=''
 fi
 
-LOG_FILE="/tmp/canontra_install_$$.log"
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/canontra_install.XXXXXX")"
+LOG_FILE="${TMP_DIR}/install.log"
 
 cleanup() {
   if [ "${INTERACTIVE}" = true ]; then
     tput cnorm 2>/dev/null || true
   fi
-  rm -f "${LOG_FILE}" 2>/dev/null || true
+  rm -rf "${TMP_DIR}" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
 
@@ -92,10 +89,18 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -d|--dir)
+      if [[ $# -lt 2 ]]; then
+        printf "%sMissing argument for %s%s\n" "${RED}" "$1" "${NC}" >&2
+        exit 2
+      fi
       INSTALL_DIR="$2"
       shift 2
       ;;
     -v|--version)
+      if [[ $# -lt 2 ]]; then
+        printf "%sMissing argument for %s%s\n" "${RED}" "$1" "${NC}" >&2
+        exit 2
+      fi
       VERSION="$2"
       shift 2
       ;;
@@ -120,7 +125,7 @@ while [[ $# -gt 0 ]]; do
       exit 0
       ;;
     *)
-      echo -e "${RED}Unknown option: $1${NC}" >&2
+      printf "%sUnknown option: %s%s\n" "${RED}" "$1" "${NC}" >&2
       show_help
       exit 2
       ;;
@@ -139,7 +144,7 @@ spin_execute() {
   local cmd=("$@")
 
   if [ "${DRY_RUN}" = true ]; then
-    printf "  ${YELLOW}↷${NC} %s ${DIM}(dry-run: %s)${NC}\n" "${label}" "${cmd[*]}"
+    printf "  %s↷%s %s %s(dry-run: %s)%s\n" "${YELLOW}" "${NC}" "${label}" "${DIM}" "${cmd[*]}" "${NC}"
     return 0
   fi
 
@@ -151,21 +156,21 @@ spin_execute() {
 
     while kill -0 "${pid}" 2>/dev/null; do
       local frame="${SPINNER_FRAMES[frame_idx % ${#SPINNER_FRAMES[@]}]}"
-      printf "\r  ${CYAN}%s${NC} %s" "${frame}" "${label}"
+      printf "\r  %s%s%s %s" "${CYAN}" "${frame}" "${NC}" "${label}"
       frame_idx=$((frame_idx + 1))
       sleep 0.08
     done
 
-    wait "${pid}"
-    local exit_status=$?
+    local exit_status=0
+    wait "${pid}" || exit_status=$?
 
-    if [ ${exit_status} -eq 0 ]; then
-      printf "\r  ${GREEN}✔${NC} %s\n" "${label}"
+    if [ "${exit_status}" -eq 0 ]; then
+      printf "\r  %s✔%s %s\n" "${GREEN}" "${NC}" "${label}"
     else
-      printf "\r  ${RED}✖${NC} %s ${RED}(failed, exit code: %d)${NC}\n" "${label}" "${exit_status}"
-      echo -e "\n${DIM}--- Error Log Output ---${NC}"
+      printf "\r  %s✖%s %s %s(failed, exit code: %d)%s\n" "${RED}" "${NC}" "${label}" "${RED}" "${exit_status}" "${NC}"
+      printf "\n%s--- Error Log Output ---%s\n" "${DIM}" "${NC}"
       cat "${LOG_FILE}"
-      echo -e "${DIM}------------------------${NC}\n"
+      printf "%s------------------------%s\n\n" "${DIM}" "${NC}"
       exit "${exit_status}"
     fi
     tput cnorm 2>/dev/null || true
@@ -189,15 +194,53 @@ spin_instant() {
 
   if [ "${INTERACTIVE}" = true ]; then
     tput civis 2>/dev/null || true
+    local frame
     for frame in "${SPINNER_FRAMES[@]:0:4}"; do
-      printf "\r  ${CYAN}%s${NC} %s" "${frame}" "${label}"
+      printf "\r  %s%s%s %s" "${CYAN}" "${frame}" "${NC}" "${label}"
       sleep 0.04
     done
-    printf "\r  ${GREEN}✔${NC} %-30s ${DIM}%s${NC}\n" "${label}" "${detail}"
+    printf "\r  %s✔%s %-30s %s%s%s\n" "${GREEN}" "${NC}" "${label}" "${DIM}" "${detail}" "${NC}"
     tput cnorm 2>/dev/null || true
   else
     printf "  [+] %-30s %s\n" "${label}" "${detail}"
   fi
+}
+
+# Optional SHA-256 verification against release SHA256SUMS.txt
+verify_checksum() {
+  local archive_path="$1"
+  local asset_name="$2"
+  local sums_url="https://github.com/${REPO}/releases/download/${VERSION}/SHA256SUMS.txt"
+  local sums_file="${TMP_DIR}/SHA256SUMS.txt"
+
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL "${sums_url}" -o "${sums_file}" 2>/dev/null || return 0
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q -O "${sums_file}" "${sums_url}" 2>/dev/null || return 0
+  else
+    return 0
+  fi
+
+  local expected
+  expected="$(awk -v name="${asset_name}" '$2 == name || $2 == "*"name { print $1; exit }' "${sums_file}")"
+  if [ -z "${expected}" ]; then
+    return 0
+  fi
+
+  local actual=""
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "${archive_path}" | awk '{ print $1 }')"
+  elif command -v shasum >/dev/null 2>&1; then
+    actual="$(shasum -a 256 "${archive_path}" | awk '{ print $1 }')"
+  else
+    return 0
+  fi
+
+  if [ "${actual}" != "${expected}" ]; then
+    printf "Checksum mismatch for %s (expected %s, got %s)\n" "${asset_name}" "${expected}" "${actual}" >&2
+    return 1
+  fi
+  return 0
 }
 
 main() {
@@ -216,7 +259,7 @@ main() {
     linux)  target_os="linux" ;;
     darwin) target_os="darwin" ;;
     *)
-      echo -e "\n${RED}Unsupported operating system: ${raw_os}.${NC} Canontra supports Linux and macOS." >&2
+      printf "\n%sUnsupported operating system: %s.%s Canontra supports Linux and macOS.\n" "${RED}" "${raw_os}" "${NC}" >&2
       exit 1
       ;;
   esac
@@ -225,7 +268,7 @@ main() {
     x86_64|amd64)   target_arch="x86_64" ;;
     aarch64|arm64)  target_arch="aarch64" ;;
     *)
-      echo -e "\n${RED}Unsupported architecture: ${raw_arch}.${NC} Canontra supports x86_64 and aarch64." >&2
+      printf "\n%sUnsupported architecture: %s.%s Canontra supports x86_64 and aarch64.\n" "${RED}" "${raw_arch}" "${NC}" >&2
       exit 1
       ;;
   esac
@@ -242,32 +285,32 @@ main() {
   local target_binary="${INSTALL_DIR}/canontra"
   local is_local_source=false
 
-  if [ -f "canontra.cabal" ] && ([ "${FORCE_BUILD}" = true ] || ! command -v curl >/dev/null 2>&1); then
+  if [ -f "canontra.cabal" ] && { [ "${FORCE_BUILD}" = true ] || ! command -v curl >/dev/null 2>&1; }; then
     is_local_source=true
   fi
 
   if [ "${is_local_source}" = true ]; then
     if command -v stack >/dev/null 2>&1; then
-      spin_execute "Compiling Canontra from source (Stack)" stack install --local-bin-path "${INSTALL_DIR}"
+      spin_execute "Compiling Canontra from source (Stack)" stack install --local-bin-path "${INSTALL_DIR}" --ghc-options="-O2"
     elif command -v cabal >/dev/null 2>&1; then
       spin_execute "Compiling Canontra from source (Cabal)" cabal install --installdir="${INSTALL_DIR}" --overwrite-policy=always
     else
-      echo -e "${RED}Neither 'stack' nor 'cabal' was found in PATH.${NC}" >&2
+      printf "%sNeither 'stack' nor 'cabal' was found in PATH.%s\n" "${RED}" "${NC}" >&2
       exit 1
     fi
   else
     # Remote release download
     local asset_name="canontra-${VERSION}-${target_os}-${target_arch}.tar.gz"
     local download_url="https://github.com/${REPO}/releases/download/${VERSION}/${asset_name}"
-    local tmp_tarball="/tmp/${asset_name}"
+    local tmp_tarball="${TMP_DIR}/${asset_name}"
 
     download_binary() {
       local success=false
       if command -v curl >/dev/null 2>&1; then
         if curl -fsSL "${download_url}" -o "${tmp_tarball}" 2>/dev/null; then
+          verify_checksum "${tmp_tarball}" "${asset_name}"
           tar -xzf "${tmp_tarball}" -C "${INSTALL_DIR}"
           chmod +x "${target_binary}"
-          rm -f "${tmp_tarball}"
           success=true
         elif curl -fsSL "https://github.com/${REPO}/releases/download/${VERSION}/canontra-${VERSION}-${target_os}-${target_arch}" -o "${target_binary}" 2>/dev/null; then
           chmod +x "${target_binary}"
@@ -275,9 +318,9 @@ main() {
         fi
       elif command -v wget >/dev/null 2>&1; then
         if wget -q -O "${tmp_tarball}" "${download_url}" 2>/dev/null; then
+          verify_checksum "${tmp_tarball}" "${asset_name}"
           tar -xzf "${tmp_tarball}" -C "${INSTALL_DIR}"
           chmod +x "${target_binary}"
-          rm -f "${tmp_tarball}"
           success=true
         elif wget -q -O "${target_binary}" "https://github.com/${REPO}/releases/download/${VERSION}/canontra-${VERSION}-${target_os}-${target_arch}" 2>/dev/null; then
           chmod +x "${target_binary}"
@@ -298,7 +341,7 @@ main() {
             cp "dist-bin/canontra" "${target_binary}"
             chmod +x "${target_binary}"
           elif command -v stack >/dev/null 2>&1; then
-            stack install --local-bin-path "${INSTALL_DIR}"
+            stack install --local-bin-path "${INSTALL_DIR}" --ghc-options="-O2"
           else
             cabal install --installdir="${INSTALL_DIR}" --overwrite-policy=always
           fi
@@ -334,13 +377,17 @@ main() {
       esac
 
       configure_path() {
+        if [ -f "${rc_file}" ] && grep -Fq "${INSTALL_DIR}" "${rc_file}"; then
+          return 0
+        fi
         if [ "${user_shell}" = "fish" ]; then
           mkdir -p "$(dirname "${rc_file}")"
-          echo "set -gx PATH \"${INSTALL_DIR}\" \$PATH" >> "${rc_file}"
+          printf 'set -gx PATH "%s" $PATH\n' "${INSTALL_DIR}" >> "${rc_file}"
         else
-          echo "" >> "${rc_file}"
-          echo "# Canontra binary path" >> "${rc_file}"
-          echo "export PATH=\"${INSTALL_DIR}:\$PATH\"" >> "${rc_file}"
+          {
+            printf "\n# Canontra binary path\n"
+            printf 'export PATH="%s:$PATH"\n' "${INSTALL_DIR}"
+          } >> "${rc_file}"
         fi
       }
 
@@ -381,7 +428,7 @@ main() {
   echo ""
   if [ "${DRY_RUN}" = false ] && [ -x "${target_binary}" ]; then
     local installed_version
-    installed_version="$("${target_binary}" version 2>/dev/null || echo "Canontra v0.1.0")"
+    installed_version="$("${target_binary}" version 2>/dev/null || echo "canontra version 0.4.0")"
     cat << EOF
 ${GREEN}${BOLD}✔ CANONTRA SUCCESSFULLY INSTALLED${NC}
 ${DIM}------------------------------------------------------------------------------${NC}
@@ -396,8 +443,10 @@ ${BOLD}Quick Start:${NC}
      ${CYAN}canontra fp src/main.py --hash${NC}
   3. Compare two versions with 9-tier structural invariance:
      ${CYAN}canontra compare file_v1.py file_v2.py --json${NC}
-  4. Query or verify cache integrity:
+  4. Query or verify CNTR v7 cache integrity:
      ${CYAN}canontra cache info${NC}
+  5. Initialize stateless AI harness checkpoints (Alpha):
+     ${CYAN}canontra snap init --json${NC}
 ${DIM}==============================================================================${NC}
 EOF
   else

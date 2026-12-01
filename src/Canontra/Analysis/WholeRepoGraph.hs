@@ -8,6 +8,8 @@ It handles cross-module edges, circular import/call cycles using Tarjan's SCC al
 and tracks parameter-to-argument and return-value data flow propagation.
 -}
 {-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE DeriveAnyClass #-}
+{-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE DerivingStrategies #-}
 module Canontra.Analysis.WholeRepoGraph
   ( DeclKind (..)
@@ -16,8 +18,13 @@ module Canontra.Analysis.WholeRepoGraph
   , WholeRepoCallGraph (..)
   , InterProceduralDataFlowEdge (..)
   , WholeRepoDataFlowGraph (..)
+  , CallFlowSite (..)
+  , FileGraphSummary (..)
+  , extractFileGraphSummary
   , buildWholeRepoCallGraph
+  , buildWholeRepoCallGraphFromSummaries
   , buildWholeRepoDataFlow
+  , buildWholeRepoDataFlowFromSummaries
   , toCSRCallGraph
   , toCSRDataFlowGraph
   , buildCSRCallGraph
@@ -33,11 +40,11 @@ module Canontra.Analysis.WholeRepoGraph
   , incrementalUpdateWholeRepoGraphs
   ) where
 
+import Control.DeepSeq (NFData)
 import Data.Bits ((.|.))
-import Data.List (nub, sort, sortBy)
+import Data.List (foldl', sortBy)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (mapMaybe)
 import Data.Ord (comparing)
 import Data.Set (Set)
 import qualified Data.Set as Set
@@ -45,7 +52,8 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Vector as V
 import Data.Word (Word32)
-import System.FilePath (dropExtension, normalise, splitDirectories)
+import GHC.Generics (Generic)
+import System.FilePath (dropExtension, normalise, splitDirectories, takeDirectory, takeExtension, takeFileName)
 
 import Canontra.Analysis.CSRGraph
   ( CSRGraph (..)
@@ -98,11 +106,6 @@ filePathToModuleName rawPath =
         other               -> reverse other
   in T.intercalate "." (map T.pack effectiveDirs)
 
--- | Collect all top-level and member declarations across repository modules.
-collectGlobalSymbols :: [(FilePath, Program)] -> [GlobalSymbol]
-collectGlobalSymbols modules =
-  concatMap (\(fp, prog) -> extractProgramSymbols fp prog) modules
-
 extractProgramSymbols :: FilePath -> Program -> [GlobalSymbol]
 extractProgramSymbols fp (Program mods _) =
   let pathMod = filePathToModuleName fp
@@ -110,15 +113,139 @@ extractProgramSymbols fp (Program mods _) =
 
 extractModuleSymbols :: FilePath -> Text -> Module -> [GlobalSymbol]
 extractModuleSymbols fp pathMod (Module mName _ decls _) =
-  let isPathLike t =
-        T.null t
-          || t == "main"
-          || t == T.pack fp
-          || T.isInfixOf "/" t
-          || T.isInfixOf "\\" t
-          || any (`T.isSuffixOf` t) [".py", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".rs"]
-      effectiveMod = if isPathLike mName then pathMod else mName
+  let effectiveMod = effectiveModuleName fp pathMod mName
   in concatMap (declToGlobalSymbols fp effectiveMod) decls
+
+-- | Compute the canonical effective module namespace for a source file.
+-- For Go files, merges sibling files within the same directory that share a
+-- @package@ declaration into one unified package key (avoiding false isolation
+-- or blind cross-package fallback).
+effectiveModuleName :: FilePath -> Text -> Text -> Text
+effectiveModuleName fp pathMod mName
+  | takeExtension fp == ".go" =
+      let norm = map (\c -> if c == '\\' then '/' else c) (normalise fp)
+          dirRaw = takeDirectory norm
+          dirSegs = filter (\d -> d /= "." && d /= "/" && d /= "" && d /= "\\") (splitDirectories dirRaw)
+          cleanPkg
+            | T.null mName || mName == T.pack fp || T.isInfixOf "/" mName || T.isInfixOf "\\" mName =
+                case reverse dirSegs of
+                  (d:_) -> T.pack d
+                  []    -> pathMod
+            | otherwise = mName
+      in case reverse dirSegs of
+           [] -> cleanPkg
+           (lastDir : _)
+             | T.pack lastDir == cleanPkg -> T.intercalate "." (map T.pack dirSegs)
+             | otherwise                  -> T.intercalate "." (map T.pack dirSegs) <> "." <> cleanPkg
+  | otherwise =
+      let isPathLike t =
+            T.null t
+              || t == "main"
+              || t == T.pack fp
+              || T.isInfixOf "/" t
+              || T.isInfixOf "\\" t
+              || any (`T.isSuffixOf` t) [".py", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".rs"]
+      in if isPathLike mName then pathMod else mName
+
+isBarrelFile :: FilePath -> Bool
+isBarrelFile fp =
+  let base = takeFileName fp
+  in base `elem`
+       [ "__init__.py"
+       , "index.ts", "index.tsx", "index.js", "index.mjs", "index.cjs"
+       , "mod.rs", "lib.rs"
+       ]
+
+barrelParentModule :: FilePath -> Maybe Text
+barrelParentModule fp
+  | not (isBarrelFile fp) = Nothing
+  | otherwise =
+      let norm = map (\c -> if c == '\\' then '/' else c) (normalise fp)
+          dirRaw = takeDirectory norm
+          dirSegs = filter (\d -> d /= "." && d /= "/" && d /= "" && d /= "\\") (splitDirectories dirRaw)
+      in if null dirSegs then Nothing else Just (T.intercalate "." (map T.pack dirSegs))
+
+-- | Normalize an import specifier (relative JS/TS/Python path or Rust crate path)
+-- relative to the importing file's directory into a canonical dotted module name.
+normalizeImportSpecifier :: FilePath -> Text -> Text
+normalizeImportSpecifier curPath rawSpec
+  | T.isPrefixOf "./" rawSpec || T.isPrefixOf "../" rawSpec =
+      let normCur = map (\c -> if c == '\\' then '/' else c) (normalise curPath)
+          curDir = takeDirectory normCur
+          curSegs = filter (\d -> d /= "." && d /= "" && d /= "/") (splitDirectories curDir)
+          rawNoExt = stripSourceExt rawSpec
+          specSegs = T.splitOn "/" rawNoExt
+          resolvedSegs = foldl' stepSeg curSegs specSegs
+          trimmed = case reverse resolvedSegs of
+            ("index" : rest) -> reverse rest
+            other            -> reverse other
+      in T.intercalate "." (map T.pack trimmed)
+  | T.isPrefixOf "." rawSpec =
+      let dots = T.length (T.takeWhile (== '.') rawSpec)
+          restSpec = T.drop dots rawSpec
+          normCur = map (\c -> if c == '\\' then '/' else c) (normalise curPath)
+          curDir = takeDirectory normCur
+          curSegs = filter (\d -> d /= "." && d /= "" && d /= "/") (splitDirectories curDir)
+          upCount = max 0 (dots - 1)
+          baseSegs = take (max 0 (length curSegs - upCount)) curSegs
+          extraSegs = if T.null restSpec then [] else map T.unpack (T.splitOn "." restSpec)
+      in T.intercalate "." (map T.pack (baseSegs ++ extraSegs))
+  | T.isPrefixOf "crate::" rawSpec =
+      T.replace "::" "." (T.drop 7 rawSpec)
+  | T.isInfixOf "::" rawSpec =
+      T.replace "::" "." rawSpec
+  | "/" `T.isInfixOf` rawSpec =
+      let noExt = stripSourceExt rawSpec
+          segs = filter (not . T.null) (T.splitOn "/" noExt)
+          trimmed = case reverse segs of
+            ("index" : rest) -> reverse rest
+            other            -> reverse other
+      in T.intercalate "." trimmed
+  | otherwise = rawSpec
+  where
+    stepSeg segs s
+      | s == "."  || T.null s = segs
+      | s == ".."             = if null segs then [] else init segs
+      | otherwise             = segs ++ [T.unpack s]
+
+    stripSourceExt t =
+      case filter (`T.isSuffixOf` t) [".py", ".pyi", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go", ".rs"] of
+        (ext : _) -> T.dropEnd (T.length ext) t
+        []        -> t
+
+-- | Collect normalized imported module names and barrel re-exports from a program's modules.
+extractImportsAndBarrels :: FilePath -> Program -> ([Text], [(Text, Text, Text)])
+extractImportsAndBarrels fp (Program mods _) =
+  let allImps = concatMap modImports mods
+      impMods = Set.toAscList $ Set.fromList
+        [ normalizeImportSpecifier fp m
+        | imp <- allImps
+        , let m = case imp of
+                    ImportModule p _ -> p
+                    ImportFrom p _   -> p
+        , not (T.null m)
+        ]
+      reExps =
+        [ item
+        | imp <- allImps
+        , item <- impToReExports imp
+        ]
+  in (impMods, reExps)
+  where
+    impToReExports = \case
+      ImportFrom srcMod ImportAll ->
+        [("*", normalizeImportSpecifier fp srcMod, "*")]
+      ImportFrom srcMod (ImportSymbols pairs)
+        | isBarrelFile fp || isJSOrRust ->
+            [ (maybe sym id mAlias, normalizeImportSpecifier fp srcMod, sym)
+            | (sym, mAlias) <- pairs
+            ]
+      ImportModule srcMod (Just alias)
+        | isBarrelFile fp ->
+            [(alias, normalizeImportSpecifier fp srcMod, alias)]
+      _ -> []
+    isJSOrRust =
+      takeExtension fp `elem` [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".rs"]
 
 declToGlobalSymbols :: FilePath -> Text -> Declaration -> [GlobalSymbol]
 declToGlobalSymbols fp modName decl =
@@ -178,71 +305,143 @@ declToGlobalSymbols fp modName decl =
     DeclTypeAlias name _ ->
       [GlobalSymbol fp modName name KindTypeAlias f2]
 
--- | Multi-index symbol lookup table for robust cross-module resolution.
+-- | Barrel re-export registry: maps canonical module names (including parent barrel aliases
+-- like @"pkg"@ for @"pkg/index.ts"@) to explicit re-exported symbols and wildcard source modules.
+type BarrelMap = Map Text (Map Text (Text, Text), [Text])
+
+-- | Multi-index symbol lookup table for robust, import-scoped cross-module resolution.
 data SymbolIndices = SymbolIndices
   { idxByModAndName  :: !(Map (Text, Text) GlobalSymbol)
   , idxByPathAndName :: !(Map (FilePath, Text) GlobalSymbol)
   , idxByNameOnly    :: !(Map Text [GlobalSymbol])
+  , idxBarrelMap     :: !BarrelMap
   }
 
-buildSymbolIndices :: [GlobalSymbol] -> SymbolIndices
-buildSymbolIndices syms =
+buildBarrelMapFromSummaries :: [FileGraphSummary] -> BarrelMap
+buildBarrelMapFromSummaries summaries =
+  foldl' addSummary Map.empty summaries
+  where
+    addSummary acc s =
+      let fp = fgsFilePath s
+          modName = fgsModuleName s
+          keys = modName : maybe [] pure (barrelParentModule fp)
+          (symMap, wilds) = foldl' splitReExp (Map.empty, []) (fgsReExports s)
+      in if Map.null symMap && null wilds
+           then acc
+           else foldl' (\m k -> Map.insertWith mergeBarrel k (symMap, wilds) m) acc keys
+
+    splitReExp (sm, ws) (expName, srcM, origName)
+      | expName == "*" = (sm, srcM : ws)
+      | otherwise      = (Map.insert expName (srcM, origName) sm, ws)
+
+    mergeBarrel (s1, w1) (s2, w2) = (Map.union s1 s2, w1 ++ w2)
+
+buildSymbolIndices :: [GlobalSymbol] -> BarrelMap -> SymbolIndices
+buildSymbolIndices syms barrelMap =
   let byModName = Map.fromList [((symModule s, symDeclName s), s) | s <- syms]
       byPathName = Map.fromList [((symFilePath s, symDeclName s), s) | s <- syms]
       byName = Map.fromListWith (++) [(symDeclName s, [s]) | s <- syms]
-  in SymbolIndices byModName byPathName byName
+  in SymbolIndices byModName byPathName byName barrelMap
 
--- | Resolve an invocation target against the multi-index repository symbol table.
+followBarrel
+  :: SymbolIndices
+  -> Set (Text, Text)
+  -> Int
+  -> Text
+  -> Text
+  -> Maybe GlobalSymbol
+followBarrel _ _ depth _ _ | depth >= 16 = Nothing
+followBarrel indices visited depth modName symName
+  | Set.member (modName, symName) visited = Nothing
+  | Just s <- Map.lookup (modName, symName) (idxByModAndName indices) = Just s
+  | otherwise =
+      let visited' = Set.insert (modName, symName) visited
+      in case Map.lookup modName (idxBarrelMap indices) of
+           Nothing -> Nothing
+           Just (explicitMap, wildMods) ->
+             case Map.lookup symName explicitMap of
+               Just (srcMod, origSym) ->
+                 followBarrel indices visited' (depth + 1) srcMod origSym
+               Nothing ->
+                 firstJust [followBarrel indices visited' (depth + 1) wm symName | wm <- wildMods]
+  where
+    firstJust []           = Nothing
+    firstJust (Just x : _) = Just x
+    firstJust (Nothing : xs) = firstJust xs
+
+-- | Resolve an invocation target against the multi-index, import-scoped symbol table
+-- and barrel re-export registry. Avoids blind cross-package fallback collisions.
 resolveTarget
   :: SymbolIndices
   -> Text        -- ^ Current module name
   -> FilePath    -- ^ Current file path
+  -> Set Text    -- ^ Explicitly imported module names for the current file
   -> CalleeTarget
   -> Maybe GlobalSymbol
-resolveTarget indices curMod curPath = \case
+resolveTarget indices curMod curPath curImports = \case
   TargetLocal name ->
     case Map.lookup (curMod, name) (idxByModAndName indices) of
       Just s -> Just s
       Nothing -> case Map.lookup (curPath, name) (idxByPathAndName indices) of
         Just s -> Just s
-        Nothing -> case Map.lookup name (idxByNameOnly indices) of
-          Just [unique] -> Just unique
-          _             -> Nothing
+        Nothing ->
+          -- Check wildcard / barrel imports scoped to curImports or curMod
+          firstJust
+            [ followBarrel indices Set.empty 0 impMod name
+            | impMod <- Set.toList (Set.insert curMod curImports)
+            ]
 
   TargetMethod cls m ->
     let qualifiedName = if T.null cls then m else cls <> "." <> m
     in case Map.lookup (curMod, qualifiedName) (idxByModAndName indices) of
       Just s -> Just s
-      Nothing -> case Map.lookup qualifiedName (idxByNameOnly indices) of
-        Just [unique] -> Just unique
-        _             -> Nothing
+      Nothing ->
+        case firstJust [Map.lookup (impM, qualifiedName) (idxByModAndName indices) | impM <- Set.toList curImports] of
+          Just s -> Just s
+          Nothing ->
+            if T.null cls
+              then Nothing
+              else case Map.lookup qualifiedName (idxByNameOnly indices) of
+                     Just [unique] -> Just unique
+                     _             -> Nothing
 
   TargetImported impMod sym ->
-    case Map.lookup (impMod, sym) (idxByModAndName indices) of
+    let resolvedMod = normalizeImportSpecifier curPath impMod
+        candidatesMods = Set.toList (Set.fromList [resolvedMod, impMod])
+    in case firstJust [followBarrel indices Set.empty 0 cm sym | cm <- candidatesMods] of
       Just s -> Just s
       Nothing ->
-        if T.null sym && T.isInfixOf "." impMod
+        if T.null sym && T.isInfixOf "." resolvedMod
           then
-            let parts = T.splitOn "." impMod
+            let parts = T.splitOn "." resolvedMod
                 subMod = T.intercalate "." (init parts)
                 subSym = last parts
-            in case Map.lookup (subMod, subSym) (idxByModAndName indices) of
-              Just s  -> Just s
-              Nothing -> Map.lookup (impMod, sym) (idxByModAndName indices)
+            in followBarrel indices Set.empty 0 subMod subSym
           else
-            let strippedMod = T.dropWhile (== '.') (T.dropWhile (/= '.') impMod)
-            in case Map.lookup (strippedMod, sym) (idxByModAndName indices) of
+            let strippedMod = T.dropWhile (== '.') (T.dropWhile (/= '.') resolvedMod)
+            in case followBarrel indices Set.empty 0 strippedMod sym of
               Just s -> Just s
               Nothing ->
                 case Map.lookup sym (idxByNameOnly indices) of
-                  Just [unique] -> Just unique
                   Just candidates ->
-                    case filter (\c -> symModule c == impMod || T.isSuffixOf (symModule c) impMod || T.isSuffixOf impMod (symModule c)) candidates of
+                    case filter (matchesImportSpec resolvedMod impMod . symModule) candidates of
                       (matched : _) -> Just matched
                       []            -> Nothing
                   Nothing -> Nothing
 
   TargetDynamic _ -> Nothing
+  where
+    firstJust []             = Nothing
+    firstJust (Just x : _)   = Just x
+    firstJust (Nothing : xs) = firstJust xs
+
+    matchesImportSpec resM rawM symM =
+      symM == resM
+        || symM == rawM
+        || ("." <> resM) `T.isSuffixOf` ("." <> symM)
+        || ("." <> symM) `T.isSuffixOf` ("." <> resM)
+        || ("." <> rawM) `T.isSuffixOf` ("." <> symM)
+        || ("." <> symM) `T.isSuffixOf` ("." <> rawM)
 
 -- | Resolve caller node to a GlobalSymbol.
 resolveCaller :: SymbolIndices -> Text -> FilePath -> CallerNode -> GlobalSymbol
@@ -262,32 +461,19 @@ resolveCaller indices curMod curPath = \case
 -- | Build the unified repository-level Call Graph across all modules.
 buildWholeRepoCallGraph :: [(FilePath, Program)] -> WholeRepoCallGraph
 buildWholeRepoCallGraph modules =
-  let allSymbols = collectGlobalSymbols modules
-      indices = buildSymbolIndices allSymbols
-      rawEdges = concatMap (extractModuleEdges indices) modules
-      consolidatedEdges = consolidateWholeRepoEdges rawEdges
-      allNodes = sort (nub (allSymbols ++ map wceCaller consolidatedEdges ++ map wceCallee consolidatedEdges))
-      sccs = tarjanWholeRepoSCC allNodes consolidatedEdges
-  in WholeRepoCallGraph allNodes consolidatedEdges sccs
-
-extractModuleEdges
-  :: SymbolIndices
-  -> (FilePath, Program)
-  -> [WholeRepoCallEdge]
-extractModuleEdges indices (fp, prog) =
-  let curMod = filePathToModuleName fp
-      localCG = buildCallGraph prog
-  in mapMaybe (convertLocalEdge indices curMod fp) (cgEdges localCG)
+  let summaries = map (uncurry extractFileGraphSummary) modules
+  in buildWholeRepoCallGraphFromSummaries summaries
 
 convertLocalEdge
   :: SymbolIndices
   -> Text
   -> FilePath
+  -> Set Text
   -> CallEdge
   -> Maybe WholeRepoCallEdge
-convertLocalEdge indices curMod curPath (CallEdge caller callee cnt isAsync) =
+convertLocalEdge indices curMod curPath curImports (CallEdge caller callee cnt isAsync) =
   let callerSym = resolveCaller indices curMod curPath caller
-  in case resolveTarget indices curMod curPath callee of
+  in case resolveTarget indices curMod curPath curImports callee of
     Nothing -> Nothing
     Just calleeSym ->
       let isCross = symModule callerSym /= symModule calleeSym
@@ -415,157 +601,8 @@ buildCSRDataFlow modules =
 -- | Extract inter-procedural data-flow graphs across module boundaries.
 buildWholeRepoDataFlow :: [(FilePath, Program)] -> WholeRepoDataFlowGraph
 buildWholeRepoDataFlow modules =
-  let allSymbols = collectGlobalSymbols modules
-      indices = buildSymbolIndices allSymbols
-      edges = concatMap (extractModuleDataFlow indices) modules
-      uniqueEdges = sort (nub edges)
-      nodes = sort (nub (allSymbols ++ map ipdfSourceSymbol uniqueEdges ++ map ipdfTargetSymbol uniqueEdges))
-  in WholeRepoDataFlowGraph nodes uniqueEdges
-
-extractModuleDataFlow
-  :: SymbolIndices
-  -> (FilePath, Program)
-  -> [InterProceduralDataFlowEdge]
-extractModuleDataFlow indices (fp, prog) =
-  let curMod = filePathToModuleName fp
-      allImports = concatMap modImports (progModules prog)
-      impMap = buildImportMap allImports
-  in concatMap (extractModuleDeclsDataFlow indices curMod fp impMap) (progModules prog)
-
-extractModuleDeclsDataFlow
-  :: SymbolIndices
-  -> Text
-  -> FilePath
-  -> Map Text (Text, Text)
-  -> Module
-  -> [InterProceduralDataFlowEdge]
-extractModuleDeclsDataFlow indices curMod curPath impMap (Module _ _ decls stmts) =
-  let topSym = GlobalSymbol curPath curMod "<top-level>" KindFunction (Fingerprint "top")
-      topEdges = concatMap (extractStmtDataFlow indices curMod curPath impMap topSym) stmts
-      declEdges = concatMap (extractDeclDataFlow indices curMod curPath impMap) decls
-  in topEdges ++ declEdges
-
-extractDeclDataFlow
-  :: SymbolIndices
-  -> Text
-  -> FilePath
-  -> Map Text (Text, Text)
-  -> Declaration
-  -> [InterProceduralDataFlowEdge]
-extractDeclDataFlow indices curMod curPath impMap = \case
-  DeclFunction fn ->
-    let callerSym = resolveCaller indices curMod curPath (CallFunction (fnName fn))
-    in concatMap (extractStmtDataFlow indices curMod curPath impMap callerSym) (fnBody fn)
-
-  DeclClass cls ->
-    let extractMethod m =
-          let callerSym = resolveCaller indices curMod curPath (CallMethod (clsName cls) (fnName m))
-          in concatMap (extractStmtDataFlow indices curMod curPath impMap callerSym) (fnBody m)
-    in concatMap extractMethod (clsMethods cls)
-
-  DeclStruct st ->
-    let extractMethod m =
-          let callerSym = resolveCaller indices curMod curPath (CallMethod (stName st) (fnName m))
-          in concatMap (extractStmtDataFlow indices curMod curPath impMap callerSym) (fnBody m)
-    in concatMap extractMethod (stMethods st)
-
-  DeclTrait tr ->
-    let extractMethod m =
-          let callerSym = resolveCaller indices curMod curPath (CallMethod (trName tr) (fnName m))
-          in concatMap (extractStmtDataFlow indices curMod curPath impMap callerSym) (fnBody m)
-    in concatMap extractMethod (trMethods tr)
-
-  DeclImpl imp ->
-    let extractMethod m =
-          let callerSym = resolveCaller indices curMod curPath (CallMethod (impTarget imp) (fnName m))
-          in concatMap (extractStmtDataFlow indices curMod curPath impMap callerSym) (fnBody m)
-    in concatMap extractMethod (impMethods imp)
-
-  DeclReceiver rc fn ->
-    let callerSym = resolveCaller indices curMod curPath (CallMethod (rcTypeName rc) (fnName fn))
-    in concatMap (extractStmtDataFlow indices curMod curPath impMap callerSym) (fnBody fn)
-
-  _ -> []
-
-extractStmtDataFlow
-  :: SymbolIndices
-  -> Text
-  -> FilePath
-  -> Map Text (Text, Text)
-  -> GlobalSymbol
-  -> Stmt
-  -> [InterProceduralDataFlowEdge]
-extractStmtDataFlow indices curMod curPath impMap callerSym stmt =
-  let calls = collectStmtCalls stmt
-  in concatMap (callToFlowEdges indices curMod curPath impMap callerSym) calls
-
-callToFlowEdges
-  :: SymbolIndices
-  -> Text
-  -> FilePath
-  -> Map Text (Text, Text)
-  -> GlobalSymbol
-  -> (Expr, [Expr], [(Text, Expr)])
-  -> [InterProceduralDataFlowEdge]
-callToFlowEdges indices curMod curPath impMap callerSym (calleeExpr, args, kwargs) =
-  let target = resolveExprCalleeTarget impMap calleeExpr
-  in case resolveTarget indices curMod curPath target of
-    Nothing -> []
-    Just calleeSym ->
-      let argEdges = concat
-            [ let vars = collectExprVars arg
-              in if Set.null vars
-                   then [ InterProceduralDataFlowEdge
-                            { ipdfSourceSymbol = callerSym
-                            , ipdfTargetSymbol = calleeSym
-                            , ipdfParamIndex   = idx
-                            , ipdfVarName      = "<const>"
-                            , ipdfIsReturnFlow = False
-                            }
-                        ]
-                   else [ InterProceduralDataFlowEdge
-                            { ipdfSourceSymbol = callerSym
-                            , ipdfTargetSymbol = calleeSym
-                            , ipdfParamIndex   = idx
-                            , ipdfVarName      = v
-                            , ipdfIsReturnFlow = False
-                            }
-                        | v <- Set.toList vars
-                        ]
-            | (idx, arg) <- zip [0..] args
-            ]
-          kwEdges = concat
-            [ let vars = collectExprVars val
-              in if Set.null vars
-                   then [ InterProceduralDataFlowEdge
-                            { ipdfSourceSymbol = callerSym
-                            , ipdfTargetSymbol = calleeSym
-                            , ipdfParamIndex   = -2
-                            , ipdfVarName      = k <> "=<const>"
-                            , ipdfIsReturnFlow = False
-                            }
-                        ]
-                   else [ InterProceduralDataFlowEdge
-                            { ipdfSourceSymbol = callerSym
-                            , ipdfTargetSymbol = calleeSym
-                            , ipdfParamIndex   = -2
-                            , ipdfVarName      = k <> "=" <> v
-                            , ipdfIsReturnFlow = False
-                            }
-                        | v <- Set.toList vars
-                        ]
-            | (k, val) <- kwargs
-            ]
-          returnEdge =
-            [ InterProceduralDataFlowEdge
-                { ipdfSourceSymbol = calleeSym
-                , ipdfTargetSymbol = callerSym
-                , ipdfParamIndex   = -1
-                , ipdfVarName      = "<return>"
-                , ipdfIsReturnFlow = True
-                }
-            ]
-      in argEdges ++ kwEdges ++ returnEdge
+  let summaries = map (uncurry extractFileGraphSummary) modules
+  in buildWholeRepoDataFlowFromSummaries summaries
 
 collectExprCalls :: Expr -> [(Expr, [Expr], [(Text, Expr)])]
 collectExprCalls = \case
@@ -785,20 +822,26 @@ incrementalUpdateWholeRepoCallGraph
 incrementalUpdateWholeRepoCallGraph oldWCG allModules modifiedFiles
   | null modifiedFiles = oldWCG
   | otherwise =
-      let modifiedMods = Set.fromList (map filePathToModuleName modifiedFiles)
-          -- Retain all edges whose caller is NOT in the modified modules
+      let summaries = map (uncurry extractFileGraphSummary) allModules
+          allSymbols = concatMap fgsSymbols summaries
+          barrelMap = buildBarrelMapFromSummaries summaries
+          indices = buildSymbolIndices allSymbols barrelMap
+          modSet = Set.fromList modifiedFiles
           retainedEdges =
             [ e
             | e <- wcgEdges oldWCG
-            , not (Set.member (symModule (wceCaller e)) modifiedMods)
+            , not (Set.member (symFilePath (wceCaller e)) modSet)
             ]
-          -- Extract new outgoing edges from modified programs
-          modifiedPrograms = filter (\(fp, _) -> fp `elem` modifiedFiles) allModules
-          allSymbols = collectGlobalSymbols allModules
-          indices = buildSymbolIndices allSymbols
-          newEdges = concatMap (extractModuleEdges indices) modifiedPrograms
+          modSummaries = filter (\s -> Set.member (fgsFilePath s) modSet) summaries
+          newEdges =
+            [ edge
+            | s <- modSummaries
+            , let curImps = Set.fromList (fgsImportedMods s)
+            , ce <- fgsCallEdges s
+            , Just edge <- [convertLocalEdge indices (fgsModuleName s) (fgsFilePath s) curImps ce]
+            ]
           combinedEdges = consolidateWholeRepoEdges (retainedEdges ++ newEdges)
-          nodes = sort (nub (allSymbols ++ map wceCaller combinedEdges ++ map wceCallee combinedEdges))
+          nodes = Set.toAscList (Set.fromList (allSymbols ++ map wceCaller combinedEdges ++ map wceCallee combinedEdges))
           sccs = tarjanWholeRepoSCC nodes combinedEdges
       in WholeRepoCallGraph nodes combinedEdges sccs
 
@@ -811,18 +854,20 @@ incrementalUpdateWholeRepoDataFlow
 incrementalUpdateWholeRepoDataFlow oldWDF allModules modifiedFiles
   | null modifiedFiles = oldWDF
   | otherwise =
-      let modifiedMods = Set.fromList (map filePathToModuleName modifiedFiles)
+      let summaries = map (uncurry extractFileGraphSummary) allModules
+          allSymbols = concatMap fgsSymbols summaries
+          barrelMap = buildBarrelMapFromSummaries summaries
+          indices = buildSymbolIndices allSymbols barrelMap
+          modSet = Set.fromList modifiedFiles
           retainedEdges =
             [ e
             | e <- wdfEdges oldWDF
-            , not (Set.member (symModule (ipdfSourceSymbol e)) modifiedMods)
+            , not (Set.member (symFilePath (ipdfSourceSymbol e)) modSet)
             ]
-          modifiedPrograms = filter (\(fp, _) -> fp `elem` modifiedFiles) allModules
-          allSymbols = collectGlobalSymbols allModules
-          indices = buildSymbolIndices allSymbols
-          newEdges = concatMap (extractModuleDataFlow indices) modifiedPrograms
-          uniqueEdges = sort (nub (retainedEdges ++ newEdges))
-          nodes = sort (nub (allSymbols ++ map ipdfSourceSymbol uniqueEdges ++ map ipdfTargetSymbol uniqueEdges))
+          modSummaries = filter (\s -> Set.member (fgsFilePath s) modSet) summaries
+          newEdges = concatMap (summaryToDataFlowEdges indices) modSummaries
+          uniqueEdges = Set.toAscList (Set.fromList (retainedEdges ++ newEdges))
+          nodes = Set.toAscList (Set.fromList (allSymbols ++ map ipdfSourceSymbol uniqueEdges ++ map ipdfTargetSymbol uniqueEdges))
       in WholeRepoDataFlowGraph nodes uniqueEdges
 
 -- | Incrementally updates WholeRepoCallGraph, WholeRepoDataFlowGraph, and their CSR graphs
@@ -848,3 +893,137 @@ incrementalUpdateWholeRepoGraphs oldWCG oldWDF allModules modifiedFiles
           !fwcg = hashBytes (canonicalizeWholeRepoCallGraph newWCG)
           !fwdf = hashBytes (canonicalizeWholeRepoDataFlow newWDF)
       in (newWCG, newWDF, cgCSR, dfCSR, fwcg, fwdf)
+
+-- ============================================================================
+-- Per-File Graph Summaries for CNTR\x07 Incremental Whole-Repo Synthesis
+-- ============================================================================
+
+-- | Compact serializable inter-procedural call-site data-flow summary.
+data CallFlowSite = CallFlowSite
+  { cfsCaller  :: !CallerNode
+  , cfsCallee  :: !CalleeTarget
+  , cfsPosArgs :: ![[Text]]         -- ^ Empty list indicates "<const>"
+  , cfsKwArgs  :: ![(Text, [Text])] -- ^ Empty list indicates k <> "=<const>"
+  } deriving stock (Eq, Ord, Show, Generic)
+    deriving anyclass (NFData)
+
+-- | Compact per-file symbol, import, barrel re-export, call-edge, and data-flow summary persisted in CNTR\x07.
+-- Enables whole-repository graph synthesis on warm/dirty runs without re-parsing
+-- untouched files from disk.
+data FileGraphSummary = FileGraphSummary
+  { fgsFilePath     :: !FilePath
+  , fgsModuleName   :: !Text
+  , fgsImportedMods :: ![Text]
+  , fgsReExports    :: ![(Text, Text, Text)]
+  , fgsSymbols      :: ![GlobalSymbol]
+  , fgsCallEdges    :: ![CallEdge]
+  , fgsFlowSites    :: ![CallFlowSite]
+  } deriving stock (Eq, Ord, Show, Generic)
+    deriving anyclass (NFData)
+
+isDynamicTarget :: CalleeTarget -> Bool
+isDynamicTarget (TargetDynamic _) = True
+isDynamicTarget _                 = False
+
+-- | Extract a compact 'FileGraphSummary' from a single parsed 'Program'.
+extractFileGraphSummary :: FilePath -> Program -> FileGraphSummary
+extractFileGraphSummary fp prog =
+  let !pathMod = filePathToModuleName fp
+      !curMod = case progModules prog of
+        (m : _) -> effectiveModuleName fp pathMod (modName m)
+        []      -> pathMod
+      !(impMods, reExps) = extractImportsAndBarrels fp prog
+      !syms = extractProgramSymbols fp prog
+      !localCG = buildCallGraph prog
+      !callEdges = filter (not . isDynamicTarget . edgeCallee) (cgEdges localCG)
+      !allImports = concatMap modImports (progModules prog)
+      !impMap = buildImportMap allImports
+      !flowSites = concatMap (extractModFlowSites impMap) (progModules prog)
+  in FileGraphSummary fp curMod impMods reExps syms callEdges flowSites
+  where
+    extractModFlowSites impMap (Module _ _ decls stmts) =
+      let topSites = concatMap (stmtToFlowSites impMap CallTopLevel) stmts
+          declSites = concatMap (declToFlowSites impMap) decls
+      in topSites ++ declSites
+
+    declToFlowSites impMap = \case
+      DeclFunction fn ->
+        concatMap (stmtToFlowSites impMap (CallFunction (fnName fn))) (fnBody fn)
+      DeclClass cls ->
+        concatMap (\m -> concatMap (stmtToFlowSites impMap (CallMethod (clsName cls) (fnName m))) (fnBody m)) (clsMethods cls)
+      DeclStruct st ->
+        concatMap (\m -> concatMap (stmtToFlowSites impMap (CallMethod (stName st) (fnName m))) (fnBody m)) (stMethods st)
+      DeclTrait tr ->
+        concatMap (\m -> concatMap (stmtToFlowSites impMap (CallMethod (trName tr) (fnName m))) (fnBody m)) (trMethods tr)
+      DeclImpl imp ->
+        concatMap (\m -> concatMap (stmtToFlowSites impMap (CallMethod (impTarget imp) (fnName m))) (fnBody m)) (impMethods imp)
+      DeclReceiver rc fn ->
+        concatMap (stmtToFlowSites impMap (CallMethod (rcTypeName rc) (fnName fn))) (fnBody fn)
+      _ -> []
+
+    stmtToFlowSites impMap caller stmt =
+      [ CallFlowSite caller target posArgs kwArgs
+      | (calleeExpr, args, kwargs) <- collectStmtCalls stmt
+      , let target = resolveExprCalleeTarget impMap calleeExpr
+      , not (isDynamicTarget target)
+      , let posArgs = [Set.toAscList (collectExprVars arg) | arg <- args]
+      , let kwArgs = [(k, Set.toAscList (collectExprVars val)) | (k, val) <- kwargs]
+      ]
+
+-- | Synthesize 'WholeRepoCallGraph' directly from cached 'FileGraphSummary' records
+-- with zero AST re-parsing. Produces bit-identical output to 'buildWholeRepoCallGraph'.
+buildWholeRepoCallGraphFromSummaries :: [FileGraphSummary] -> WholeRepoCallGraph
+buildWholeRepoCallGraphFromSummaries summaries =
+  let allSymbols = concatMap fgsSymbols summaries
+      barrelMap = buildBarrelMapFromSummaries summaries
+      indices = buildSymbolIndices allSymbols barrelMap
+      rawEdges =
+        [ edge
+        | s <- summaries
+        , let curImps = Set.fromList (fgsImportedMods s)
+        , ce <- fgsCallEdges s
+        , Just edge <- [convertLocalEdge indices (fgsModuleName s) (fgsFilePath s) curImps ce]
+        ]
+      consolidatedEdges = consolidateWholeRepoEdges rawEdges
+      allNodes = Set.toAscList (Set.fromList (allSymbols ++ map wceCaller consolidatedEdges ++ map wceCallee consolidatedEdges))
+      sccs = tarjanWholeRepoSCC allNodes consolidatedEdges
+  in WholeRepoCallGraph allNodes consolidatedEdges sccs
+
+-- | Synthesize 'WholeRepoDataFlowGraph' directly from cached 'FileGraphSummary' records
+-- with zero AST re-parsing. Produces bit-identical output to 'buildWholeRepoDataFlow'.
+buildWholeRepoDataFlowFromSummaries :: [FileGraphSummary] -> WholeRepoDataFlowGraph
+buildWholeRepoDataFlowFromSummaries summaries =
+  let allSymbols = concatMap fgsSymbols summaries
+      barrelMap = buildBarrelMapFromSummaries summaries
+      indices = buildSymbolIndices allSymbols barrelMap
+      edges = concatMap (summaryToDataFlowEdges indices) summaries
+      uniqueEdges = Set.toAscList (Set.fromList edges)
+      nodes = Set.toAscList (Set.fromList (allSymbols ++ map ipdfSourceSymbol uniqueEdges ++ map ipdfTargetSymbol uniqueEdges))
+  in WholeRepoDataFlowGraph nodes uniqueEdges
+
+summaryToDataFlowEdges :: SymbolIndices -> FileGraphSummary -> [InterProceduralDataFlowEdge]
+summaryToDataFlowEdges indices s =
+  let curMod = fgsModuleName s
+      curPath = fgsFilePath s
+      curImps = Set.fromList (fgsImportedMods s)
+  in concatMap (siteToEdges curMod curPath curImps) (fgsFlowSites s)
+  where
+    siteToEdges curMod curPath curImps CallFlowSite{..} =
+      let callerSym = resolveCaller indices curMod curPath cfsCaller
+      in case resolveTarget indices curMod curPath curImps cfsCallee of
+           Nothing -> []
+           Just calleeSym ->
+             let argEdges = concat
+                   [ if null vars
+                       then [InterProceduralDataFlowEdge callerSym calleeSym idx "<const>" False]
+                       else [InterProceduralDataFlowEdge callerSym calleeSym idx v False | v <- vars]
+                   | (idx, vars) <- zip [0..] cfsPosArgs
+                   ]
+                 kwEdges = concat
+                   [ if null vars
+                       then [InterProceduralDataFlowEdge callerSym calleeSym (-2) (k <> "=<const>") False]
+                       else [InterProceduralDataFlowEdge callerSym calleeSym (-2) (k <> "=" <> v) False | v <- vars]
+                   | (k, vars) <- cfsKwArgs
+                   ]
+                 retEdge = [InterProceduralDataFlowEdge calleeSym callerSym (-1) "<return>" True]
+             in argEdges ++ kwEdges ++ retEdge

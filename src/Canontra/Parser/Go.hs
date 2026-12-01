@@ -16,15 +16,25 @@ interfaces, goroutines, channels, defer, select, and type switches (BUG-09).
 -}
 module Canontra.Parser.Go
   ( parseGoSource
+  , parseGoByteString
   ) where
 
 import Control.DeepSeq (NFData)
-import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
+import qualified Data.ByteString as BS
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
+import qualified Data.ByteString.Unsafe as BSU
+import Data.Set (Set)
+import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Read as TR
+import Data.Word (Word8)
 import GHC.Generics (Generic)
 
+import Canontra.Canonical.FastScan (ScanResult (..))
+import Canontra.Canonical.SIMDScan (scanSourceSIMD)
 import Canontra.Canonical.Unicode (canonicalizeText)
 import Canontra.IR.Declaration
 import Canontra.IR.Dependency
@@ -34,8 +44,17 @@ import Canontra.Types (ParseError (..))
 
 parseGoSource :: FilePath -> Text -> Either ParseError Program
 parseGoSource filePath input =
-  let cleanInput = canonicalizeText input
-      tokens = tokenizeGo cleanInput
+  parseGoByteString filePath (TE.encodeUtf8 input)
+
+-- | Parse raw Go UTF-8/ASCII ByteString directly using 256-bit SIMD pre-classification
+-- and zero-copy byte-slice tokenization.
+parseGoByteString :: FilePath -> BS.ByteString -> Either ParseError Program
+parseGoByteString filePath rawBytes =
+  let cleanBS = case scanSourceSIMD rawBytes of
+        PureAsciiUnix      -> rawBytes
+        ContainsCRLF       -> BS.filter (/= 0x0D) rawBytes
+        RequiresUnicodeNFC -> TE.encodeUtf8 (canonicalizeText (TE.decodeUtf8Lenient rawBytes))
+      tokens = tokenizeGoBS cleanBS
   in case parseGoTopLevel filePath tokens of
       Left err -> Left err
       Right (pkgName, decls, imps, stmts) ->
@@ -53,78 +72,181 @@ data GoToken
   deriving stock (Eq, Show, Generic)
   deriving anyclass (NFData)
 
-tokenizeGo :: Text -> [GoToken]
-tokenizeGo text = go text
+{-# INLINE sliceText #-}
+sliceText :: BS.ByteString -> Int -> Int -> Text
+sliceText bs start len = TE.decodeUtf8Lenient (BS.take len (BS.drop start bs))
+
+{-# INLINE isSpaceW8 #-}
+isSpaceW8 :: Word8 -> Bool
+isSpaceW8 w = w == 0x20 || w == 0x0A || w == 0x0D || w == 0x09 || w == 0x0C || w == 0x0B
+
+{-# INLINE isDigitW8 #-}
+isDigitW8 :: Word8 -> Bool
+isDigitW8 w = w >= 0x30 && w <= 0x39
+
+{-# INLINE isIdentStartW8 #-}
+isIdentStartW8 :: Word8 -> Bool
+isIdentStartW8 w =
+  (w >= 0x61 && w <= 0x7A)
+    || (w >= 0x41 && w <= 0x5A)
+    || w == 0x5F
+    || w >= 0x80
+
+{-# INLINE isIdentContW8 #-}
+isIdentContW8 :: Word8 -> Bool
+isIdentContW8 w = isIdentStartW8 w || isDigitW8 w
+
+{-# INLINE isSingleSymW8 #-}
+isSingleSymW8 :: Word8 -> Bool
+isSingleSymW8 w = case w of
+  0x7B -> True -- {
+  0x7D -> True -- }
+  0x28 -> True -- (
+  0x29 -> True -- )
+  0x5B -> True -- [
+  0x5D -> True -- ]
+  0x3B -> True -- ;
+  0x2C -> True -- ,
+  0x3F -> True -- ?
+  0x2E -> True -- .
+  0x7E -> True -- ~
+  _    -> False
+
+{-# INLINE isMultiSymW8 #-}
+isMultiSymW8 :: Word8 -> Bool
+isMultiSymW8 w = case w of
+  0x3D -> True -- =
+  0x2B -> True -- +
+  0x2D -> True -- -
+  0x2A -> True -- *
+  0x2F -> True -- /
+  0x25 -> True -- %
+  0x26 -> True -- &
+  0x7C -> True -- |
+  0x5E -> True -- ^
+  0x21 -> True -- !
+  0x3C -> True -- <
+  0x3E -> True -- >
+  0x3A -> True -- :
+  _    -> False
+
+tokenizeGoBS :: BS.ByteString -> [GoToken]
+tokenizeGoBS !bs = go 0
   where
-    go t | T.null t = []
-    go t =
-      let c = T.head t
-          cs = T.tail t
-      in case c of
-        _ | isSpace c -> go (T.dropWhile isSpace t)
-        '/' | T.isPrefixOf "/" cs ->
-            go (T.drop 1 (T.dropWhile (/= '\n') cs))
-        '/' | T.isPrefixOf "*" cs ->
-            skipBlockComment (T.drop 1 cs)
-        '"' ->
-            let (s, rest) = parseQuotedString '"' cs
-            in TokStr s : go rest
-        '`' ->
-            let (s, rest) = parseQuotedString '`' cs
-            in TokStr s : go rest
-        _ | isAlpha c || c == '_' ->
-            let (ident, rest) = T.span (\x -> isAlphaNum x || x == '_') t
-            in (if isGoKeyword ident then TokKw ident else TokIdent ident) : go rest
-        _ | isDigit c ->
-            let (numStr, rest) = T.span (\x -> isDigit x || x == '.' || x == 'e' || x == 'E') t
-            in if '.' `elem` T.unpack numStr
-               then case TR.double numStr of
-                      Right (d, _) -> TokFloat d : go rest
-                      Left _       -> TokFloat 0.0 : go rest
-               else case TR.decimal numStr of
-                      Right (n, _) -> TokNum n : go rest
-                      Left _       -> TokNum 0 : go rest
-        _ | c `elem` ("{}()[];,?:.~" :: String) ->
-            TokSymbol (T.singleton c) : go cs
-        _ | c `elem` ("=+-*/%&|^!<>:" :: String) ->
-            let (sym, rest) = T.span (`elem` ("=+-*/%&|^!<>:" :: String)) t
-            in TokSymbol sym : go rest
-        _ -> go cs
+    !len = BS.length bs
+    {-# INLINE at #-}
+    at !i = BSU.unsafeIndex bs i
 
-    skipBlockComment t | T.null t = []
-    skipBlockComment t
-      | T.isPrefixOf "*/" t = go (T.drop 2 t)
-      | otherwise = skipBlockComment (T.tail t)
+    go !i
+      | i >= len = []
+      | otherwise =
+          let !w = at i
+          in case w of
+            _ | isSpaceW8 w -> go (skipSpaces (i + 1))
+            0x2F | i + 1 < len && at (i + 1) == 0x2F -> -- //
+                go (skipLineComment (i + 2))
+            0x2F | i + 1 < len && at (i + 1) == 0x2A -> -- /*
+                go (skipBlockComment (i + 2))
+            0x22 -> -- '"'
+                let !(s, nextIdx) = scanEscapedString 0x22 (i + 1)
+                in TokStr s : go nextIdx
+            0x60 -> -- '`' raw string in Go (no backslash escapes)
+                let !(s, nextIdx) = scanRawBacktick (i + 1)
+                in TokStr s : go nextIdx
+            _ | isIdentStartW8 w ->
+                let !end = scanWhile isIdentContW8 (i + 1)
+                    !ident = sliceText bs i (end - i)
+                    !tok = if isGoKeyword ident then TokKw ident else TokIdent ident
+                in tok : go end
+            _ | isDigitW8 w ->
+                let !(end, hasDot) = scanNumber (i + 1) False
+                    !numText = sliceText bs i (end - i)
+                    !tok = if hasDot
+                      then case TR.double numText of
+                             Right (d, _) -> TokFloat d
+                             Left _       -> TokFloat 0.0
+                      else case TR.decimal numText of
+                             Right (n, _) -> TokNum n
+                             Left _       -> TokNum 0
+                in tok : go end
+            _ | isSingleSymW8 w ->
+                TokSymbol (sliceText bs i 1) : go (i + 1)
+            _ | isMultiSymW8 w ->
+                let !end = scanWhile isMultiSymW8 (i + 1)
+                in TokSymbol (sliceText bs i (end - i)) : go end
+            _ -> go (i + 1)
 
-    parseQuotedString q t =
-      let (body, rest) = parseQuotedBody q t ""
-      in (body, rest)
+    skipSpaces !k
+      | k < len && isSpaceW8 (at k) = skipSpaces (k + 1)
+      | otherwise = k
 
-    parseQuotedBody _ t acc | T.null t = (acc, "")
-    parseQuotedBody q t acc =
-      let c = T.head t
-          cs = T.tail t
-      in if c == q
-         then (acc, cs)
-         else if c == '\\' && not (T.null cs)
-              then let esc = case T.head cs of
-                         'n' -> '\n'
-                         't' -> '\t'
-                         'r' -> '\r'
-                         '\\' -> '\\'
-                         '\'' -> '\''
-                         '"' -> '"'
-                         '`' -> '`'
-                         other -> other
-                   in parseQuotedBody q (T.tail cs) (acc `T.snoc` esc)
-              else parseQuotedBody q cs (acc `T.snoc` c)
+    skipLineComment !k
+      | k < len && at k /= 0x0A = skipLineComment (k + 1)
+      | k < len = k + 1
+      | otherwise = len
 
-isGoKeyword :: Text -> Bool
-isGoKeyword kw = kw `elem`
+    skipBlockComment !k
+      | k + 1 < len && at k == 0x2A && at (k + 1) == 0x2F = k + 2
+      | k < len = skipBlockComment (k + 1)
+      | otherwise = len
+
+    scanWhile p !k
+      | k < len && p (at k) = scanWhile p (k + 1)
+      | otherwise = k
+
+    scanNumber !k !hasDot
+      | k >= len = (k, hasDot)
+      | otherwise =
+          let !b = at k
+          in if isDigitW8 b || b == 0x65 || b == 0x45 -- e or E
+               then scanNumber (k + 1) hasDot
+               else if b == 0x2E -- '.'
+                 then scanNumber (k + 1) True
+                 else (k, hasDot)
+
+    scanRawBacktick !start = loop start
+      where
+        loop !k
+          | k >= len = (sliceText bs start (len - start), len)
+          | at k == 0x60 = (sliceText bs start (k - start), k + 1)
+          | otherwise = loop (k + 1)
+
+    scanEscapedString !q !start = fastLoop start
+      where
+        fastLoop !k
+          | k >= len = (sliceText bs start (len - start), len)
+          | otherwise =
+              let !b = at k
+              in if b == q
+                   then (sliceText bs start (k - start), k + 1)
+                   else if b == 0x5C -- '\\'
+                     then slowLoop k (BB.byteString (BS.take (k - start) (BS.drop start bs)))
+                     else fastLoop (k + 1)
+
+        slowLoop !k !acc
+          | k >= len = (TE.decodeUtf8Lenient (BL.toStrict (BB.toLazyByteString acc)), len)
+          | otherwise =
+              let !b = at k
+              in if b == q
+                   then (TE.decodeUtf8Lenient (BL.toStrict (BB.toLazyByteString acc)), k + 1)
+                   else if b == 0x5C && k + 1 < len
+                     then let !escByte = case at (k + 1) of
+                                0x6E -> 0x0A -- \n
+                                0x74 -> 0x09 -- \t
+                                0x72 -> 0x0D -- \r
+                                other -> other
+                          in slowLoop (k + 2) (acc <> BB.word8 escByte)
+                     else slowLoop (k + 1) (acc <> BB.word8 b)
+
+goKeywordSet :: Set Text
+goKeywordSet = Set.fromList
   [ "package", "import", "func", "type", "struct", "interface", "var", "const"
   , "return", "if", "else", "for", "range", "switch", "case", "default"
   , "go", "defer", "select", "chan", "map", "fallthrough", "break", "continue"
   ]
+
+isGoKeyword :: Text -> Bool
+isGoKeyword kw = Set.member kw goKeywordSet
 
 parseGoTopLevel :: FilePath -> [GoToken] -> Either ParseError (Text, [Declaration], [ImportDecl], [Stmt])
 parseGoTopLevel _ tokens =
@@ -434,6 +556,18 @@ parseGoBodyStmts (TokKw "defer" : rest) =
 parseGoBodyStmts (TokKw "switch" : rest) =
   let (switchStmt, afterSwitch) = parseGoSwitch rest
   in maybe [] pure switchStmt ++ parseGoBodyStmts afterSwitch
+parseGoBodyStmts (TokIdent n1 : TokSymbol "," : TokIdent n2 : TokSymbol ":=" : rest) =
+  let (expr, afterExpr) = parseGoSimpleExpr rest
+  in StmtAnnAssign (ExprTuple [ExprId n1, ExprId n2]) (ExprId ":=") (Just expr) : parseGoBodyStmts afterExpr
+parseGoBodyStmts (TokIdent n1 : TokSymbol "," : TokIdent n2 : TokSymbol "=" : rest) =
+  let (expr, afterExpr) = parseGoSimpleExpr rest
+  in StmtAssign [ExprId n1, ExprId n2] expr : parseGoBodyStmts afterExpr
+parseGoBodyStmts (TokIdent name : TokSymbol ":=" : rest) =
+  let (expr, afterExpr) = parseGoSimpleExpr rest
+  in StmtAnnAssign (ExprId name) (ExprId ":=") (Just expr) : parseGoBodyStmts afterExpr
+parseGoBodyStmts (TokIdent name : TokSymbol "=" : rest) =
+  let (expr, afterExpr) = parseGoSimpleExpr rest
+  in StmtAssign [ExprId name] expr : parseGoBodyStmts afterExpr
 parseGoBodyStmts (_:rest) = parseGoBodyStmts rest
 
 parseGoSwitch :: [GoToken] -> (Maybe Stmt, [GoToken])

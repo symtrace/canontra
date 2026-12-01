@@ -1,9 +1,9 @@
 # Canontra Technical Specifications
 
 System Architecture, Compiler Pipeline, and Identity Engine
-Version: v0.3.0.0 (Release v0.3.0)
+Version: v0.4.0.0 (Release v0.4.0)
 Author: Jash Thakkar & SymtraceLabs Engineering Team
-Status: Production Specification
+Status: Production Specification (`canontra snap` Harness in Alpha)
 
 ## 1. Architectural Philosophy and Design Principles
 
@@ -57,24 +57,24 @@ For multi-module workspaces, Canontra computes whole-repository projections:
 * F_R: Repository topology and module dependency DAG digest.
 * F_W4: Root Merkle digest over the entire repository.
 
-## 3. The Five Pillars of Semantic Canonicalization (v0.3.0 Engine)
+## 3. The Five Pillars of Semantic Canonicalization (v0.4.0 Engine)
 
-Version 0.3.0 introduces five foundational canonicalization and analysis pillars that close semantic divergence gaps across all supported languages:
+Version 0.4.0 hardens and fuses the five semantic canonicalization pillars introduced in v0.3.0 across a single-pass `CanonicalProgram` representation (`toCanonicalProgram`) while adding ByteString-native lexing, `CNTR\x07` summary caching, and `F_R` composite sensitivity:
 
-### Pillar 1: Complete Alpha-Equivalence Normalization (Canontra.Normalize.Alpha)
+### Pillar 1: Language-Specific Alpha-Equivalence Normalization (Canontra.Normalize.Alpha)
 
-Local variable naming in private function scopes is an implementation detail. Canontra canonicalizes all bound local variable references into a deterministic, scope-aware de Bruijn coordinate: `@v<depth>.<ordinal>`.
+Local variable naming in private function scopes is an implementation detail. Canontra canonicalizes all bound local variable references into a deterministic, scope-aware de Bruijn coordinate (`@v<depth>.<ordinal>`) via `canonicalizeAlphaModuleForLang`:
 
-* Scope Hierarchy: Each nested lexical block (loops, conditionals, closures, comprehensions) increments scope depth.
+* Scope Hierarchy: Each nested lexical block (loops, conditionals, closures, comprehensions) increments scope depth, while respecting Rust sequential `let` shadowing, Go `:=` block redeclaration rules, JavaScript `var` function hoisting, and Python LEGB + PEP 572 walrus scoping.
 * Ordinal Allocation: Local variable declarations within a scope are assigned ascending ordinal indices based on their textual declaration order.
 * Parameter and Shadow Isolation: Parameter bindings and shadowed variables are resolved deterministically against their nearest enclosing lexical scope.
 * Invariance Guarantee: Renaming any local variable across its definition and use sites produces a bit-identical AST and identical F1 digest.
 
-### Pillar 2: Algebraic Normal Form and Operator Simplification (Canontra.Normalize.Algebraic)
+### Pillar 2: Algebraic Normal Form and IEEE-754 / Trapping Guards (Canontra.Normalize.Algebraic)
 
-Syntactic variations in expression phrasing frequently mask identical underlying computation. Canontra applies purity-guarded algebraic rewrites:
+Syntactic variations in expression phrasing frequently mask identical underlying computation. Canontra applies purity-guarded algebraic rewrites protected by `isNonTrappingPureExpr` and `containsFloatOperand`:
 
-* Commutative and Associative Sorting: Pure operands of commutative operators (`+`, `*`, `&&`, `||`, `==`, `!=`, `&`, `|`, `^`) are sorted lexicographically by normalized operand representation.
+* Commutative and Associative Sorting: Pure non-trapping integer/bitwise operands of commutative operators (`+`, `*`, `&`, `|`, `^`, `==`, `!=`) are sorted lexicographically by normalized operand representation (`hashExprB`), while suppressing associative re-parenthesization when `containsFloatOperand` detects IEEE-754 floating-point operands or potentially trapping/short-circuiting expressions.
 * Relational Dual Inversion: Greater-than relational expressions are canonicalized to less-than relational forms by transposing operands: `b > a` normalizes to `a < b`, and `b >= a` normalizes to `a <= b`.
 * Double-Negation Elimination: Redundant boolean inversions are stripped: `not (not x)` simplifies to `x`.
 * Set and Dict Literal Ordering: Unordered collections containing pure elements or keys are sorted into canonical ascending sequence.
@@ -83,27 +83,28 @@ Syntactic variations in expression phrasing frequently mask identical underlying
 
 Syntactically inverted conditional branches and guard clauses often generate disparate basic block layouts. Canontra canonicalizes the CFG topology:
 
-* Dominator-Tree Canonicalization: Basic blocks are relabeled according to their depth and traversal index within the dominator tree.
+* Dominator-Tree & Dominance Frontier Canonicalization: `computeDominators` and `computeDominanceFrontiers` construct canonical dominator hierarchies for basic blocks and SSA def-use normalization.
 * Reverse Post-Order (RPO) Indexing: Block IDs are reassigned based on a canonical RPO traversal from the function entry node.
 * Branch Inversion Normal Form: Branches testing inverted conditions with empty alternate suites (`if (!cond) A` versus `if (cond) ; else A`) are mapped to a uniform conditional structure.
 * Guard-Clause Lifting: Guard clauses featuring early returns (`if (!valid) return; doWork()`) are aligned with equivalent nested conditional topologies.
 
-### Pillar 4: Deepened Structural Type Contract Lattice (Canontra.Analysis.TypeContract)
+### Pillar 4: Hardened Structural Type Contract Lattice (Canontra.Analysis.TypeContract)
 
 Structural contracts determine whether interface changes break downstream consumers. Canontra formalizes type analysis into a structural subtyping lattice:
 
-* Recursive ANF Type Flattening: Nested composite types, intersection types, and union types are flattened into canonical A-Normal Form.
+* Exact ABI Scalar Widths, Mutability & Ordered Tuples: Preserves distinction between fixed-width ABI types (e.g., `i32` vs `u64`, `f32` vs `f64`), reference mutability (`Mutability`, e.g., `&T` vs `&mut T`), and positional tuple layouts (`(A, B)` vs `(B, A)`).
+* Recursive ANF Type Flattening: Nested composite types, intersection types, and union types are flattened into canonical A-Normal Form (`makeUnion`, `makeIntersection`).
 * Structural Subtyping Evaluation: Determines width subtyping (excess fields permitted), depth subtyping (covariant returns, contravariant parameters), and union inclusion ($A \subseteq A \cup B$).
 * Generic Type Parameter Normalization: Generic parameters are normalized to ordinal alpha variables (`[T, U]` maps to `[α0, α1]`) across Python PEP 695, TypeScript generics, Go interfaces, and Rust traits.
 * Tuple Bound and Tilde Constraint Normalization: Structural constraints like Go `~int | ~float64` or Python `(int, float)` bounds are sorted and deduplicated.
 
-### Pillar 5: CSR-Native PR Batch Impact Analysis (Canontra.Analysis.BatchImpact, Canontra.Analysis.Impact)
+### Pillar 5: Whole-Repo Package Resolution & CSR Batch Impact Analysis (Canontra.Analysis.WholeRepoGraph, Canontra.Analysis.BatchImpact)
 
-For continuous integration workflows, Canontra provides fast, multi-file change impact analysis directly over unboxed Compressed Sparse Row (CSR) call graphs:
+For continuous integration workflows and monorepos, Canontra builds whole-repository graphs over unboxed Compressed Sparse Row (CSR) matrices:
 
-* Batch Reachability Cones: Given a set of modified files in a Pull Request, Canontra maps changed symbols to CSR node indices and executes a multi-source bitset BFS reachability traversal.
-* PR Base Diffing: The `canontra impact --pr-base <branch>` command inspects `git diff --name-only` against the PR base branch, runs incremental analysis, and outputs the affected downstream symbol blast radius.
-* Machine-Readable Manifests: Emits structured JSON impact manifests detailing direct changes, transitively impacted symbols, and impacted test suites.
+* Per-File Graph Summary Synthesis (`FileGraphSummary`): Each parsed module emits a compact binary `FileGraphSummary` cached in `CNTR\x07`, allowing `buildWholeRepoCallGraphFromSummaries` and `buildWholeRepoDataFlowFromSummaries` to synthesize repo graphs without retaining full ASTs for untouched files.
+* Package Directory & Barrel Resolution: Merges Go package directory symbols, resolves TypeScript/JavaScript barrel re-exports, eliminates blind name-only false edges, and folds composite `F4` digests into the repository Merkle root `F_R`.
+* Batch Reachability Cones: Given a set of modified files in a Pull Request, Canontra maps changed symbols to CSR node indices and executes a multi-source bitset BFS reachability traversal via `canontra impact --pr-base <branch>`.
 
 ## 4. End-to-End Compiler Pipeline Flow
 
@@ -151,17 +152,17 @@ Phase 6: Multi-Tier Cryptographic Hashing
   - Construct 9-tier FingerprintBundle
         |
         v
-Phase 7: Radix-Directed Binary Caching (CNTR v6)
+Phase 7: Radix-Directed Incremental Slab Caching (CNTR v7)
   - 4KB paged slab storage with IEEE 802.3 CRC-32C checksums
-  - 256-way L1 radix jump table for < 500 ns warm lookups
-  - Unboxed CSR graph persistence
+  - Per-file FileGraphSummary binary payloads for warm graph synthesis
+  - Transparent read-upgrade support for CNTR\x06 / CNTR\x05
   - Resilient atomic file swapping with retry
         |
         v
-Phase 8: Machine Interchange, Impact Analysis & Diagnostics
+Phase 8: Machine Interchange, Impact Analysis & AI Harness Snaps
   - PR Batch Change Impact Analysis (CSR reachability)
-  - OASIS SARIF v2.1.0 diagnostics generation
-  - Graphviz DOT call graph export
+  - Stateless AI harness sub-versioning (canontra snap, 0.1-alpha)
+  - OASIS SARIF v2.1.0 diagnostics & Graphviz DOT export
   - Shell autocompletions and POSIX exit code reporting
 ```
 
@@ -225,26 +226,19 @@ All IR structures are serialized into canonical byte streams:
 
 The serialized canonical byte streams are hashed using NIST-standard SHA-256 via optimized primitives in `cryptohash-sha256`. The resulting 256-bit hashes are packaged into the `FingerprintBundle` structure.
 
-### Phase 7: Radix-Directed Binary Slab Caching (CNTR v6)
+### Phase 7: Incremental Binary Slab Caching (`CNTR\x07`, `Canontra.Cache.SlabV7`)
 
-Fingerprint manifests and Merkle DAG states are saved to a binary cache file (`.canontra/cache.bin`). The CNTR v6 (`CNTR\x06`) layout uses cache-line-aligned slab pages:
+Fingerprint manifests and per-file `FileGraphSummary` records are persisted to `.canontra/cache.bin`. The `CNTR\x07` layout stores 64-byte cache-line-aligned file metadata and all 9 cryptographic digests alongside compact binary call/data-flow summaries inside 4KB CRC-32C protected pages (with multi-page spanning for large modules and resilient recovery via `decodeSlabV7Resilient` / `readSlabV7FileResilient`). Writes use staged temporary files swapped via `atomicSwapWithRetry` / `atomicSwapWithRetry_` to eliminate Windows Defender and SearchIndexer sharing violations.
 
-* Magic Header (16 bytes): `CNTR\x06` magic identifier and cache version.
-* 256-Way L1 Radix Jump Table (`0x0020 - 0x081F`, 2,048 bytes): Provides 1-cycle CPU fast-path indexing for warm file lookups.
-* 64-Byte Cache Records: Fixed-width `CacheRecordV6` aligned to CPU cache lines, containing 64-bit device/file IDs, nanosecond modification timestamps, and all orthogonal cryptographic digests.
-* Zero-Copy Memory-Mapped Retrieval: `lookupSlabBinaryBS` and `lookupSlabCacheWarm` execute in sub-microsecond latency (< 500 ns per file).
-* Whole-Repository Binary CSR Graph Persistence: Saves compacted CSR call graphs and data-flow matrices (`saveRepoGraphsSlab`) with zero textual formatting overhead.
-* Isolated 4KB Page Recovery: Every 4KB page maintains an independent IEEE 802.3 CRC-32C checksum (`salvageSlabCacheFile`). Damaged pages are isolated while valid entries remain instantly accessible.
-* Atomic Write Swapping with Windows Resiliency: Staged cache writes are finalized via atomic rename with exponential backoff and jitter (`atomicSwapWithRetry`), eliminating Windows Defender and SearchIndexer file-locking conflicts.
+### Phase 8: Machine Interchange, Impact Analysis & Stateless AI Harness Sub-Versioning
 
-### Phase 8: Machine Interchange, Impact Analysis and Reporting
-
-The final phase exposes findings through standard formats:
+The final phase exposes semantic findings and turn-level workspace checkpoints:
 
 * Pull Request Change Impact Analysis: Calculates blast radius, affected symbols, and downstream tests via `canontra impact --pr-base <branch>`.
+* Stateless AI Harness Sub-Versioning (`canontra snap` — Alpha, `schema_version: "0.1-alpha"`): Implemented in `Canontra.Harness.Store`, `Canontra.Harness.SubVersion`, and `Canontra.Harness.Guard`, storing SHA-256 content-addressed `F0` objects, JSON manifests, `HEAD`, and `ledger.jsonl` under `.canontra/snaps/` with preflight path-containment and hash verification prior to `snap rewind`. See [HARNESS.md](HARNESS.md).
 * OASIS SARIF v2.1.0 JSON format for GitHub Code Scanning, SonarQube, and CI dashboards.
 * Graphviz DOT format for visualizing call graphs, CFGs, and DFGs.
-* Strict POSIX exit codes (0 for identical, 1 for changed, 2 for CLI error, 3 for parse error, 4 for I/O or security violation).
+* Strict POSIX exit codes (`0` for identical/pass, `1` for changed/guard fail, `2` for CLI error, `3` for parse error, `4` for I/O or security violation).
 
 ## 5. Formal Verification and Determinism Theorems
 

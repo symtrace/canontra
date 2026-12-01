@@ -3,18 +3,13 @@
 
 {- |
 Module      : Main
-Description : Research benchmark suite measuring latency, polyglot throughput, Direct-to-IR parsers, SymbolTable interning, and Outline mode (v0.0.5-alpha).
+Description : Empirical research benchmark suite for Canontra v0.4.0 (RQ1-RQ19).
 
-This suite empirically evaluates canontra v0.0.5-alpha across 9 core Research Questions (RQs):
-- RQ1: Execution Latency & Algorithmic Scalability across Pipeline Stages & Program Scales
-- RQ2: Polyglot Ingestion & Pipeline Throughput (Python, TS/JS, Go, Rust)
-- RQ3: Mutation Invariance Processing (Whitespace, Comments, Body Edits)
-- RQ4: Multi-File Polyglot Repository Aggregation Scaling (FR Tier up to 1,000 files)
-- RQ5: Comparative Baseline Overhead & Throughput Limits
-- RQ6: High-Performance Optimizations (StreamingHash, CompactGraph, Fused Normalizer, MerkleCache)
-- RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput & Sub-ms Verification
-- RQ8: SymbolTable Interning & Zero-Allocation Symbol Resolution
-- RQ9: Selective Outline Mode Speedup for F2 (Declarations) & F3 (Dependencies)
+This suite empirically evaluates canontra v0.4.0 across 19 Research Questions (RQs),
+from Core Pipeline Stages, Polyglot ByteString/SIMD Parsers, SwissTable Interning,
+Fused Streaming, Unboxed CSR Graphs, CNTR\x06 & CNTR\x07 Slab Caches, Bound
+Alpha-Canonicalization & CFG RPO, Algebraic Equivalence, to Stateless AI Harness
+Semantic Sub-Versioning (@canontra snap@).
 -}
 module Main (main) where
 
@@ -23,6 +18,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as LBS
 import Data.List (foldl')
+import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import GHC.IO.Encoding (setFileSystemEncoding, setForeignEncoding, setLocaleEncoding, utf8)
@@ -53,13 +49,14 @@ import Canontra.Fingerprint.Structural (computeF1)
 import Canontra.IR.Arena (fusedHashLinearAST, programToLinearAST)
 import Canontra.Normalize.Fused (fusedNormalizeProgram)
 import Canontra.Normalize.Normalize (normalizeProgram)
-import Canontra.Parser.FastPython (parseFastPythonByteString, parseFastPythonToArena)
-import Canontra.Parser.Go (parseGoSource)
+import Canontra.Parser.FastPython (parseFastPythonByteString, parseFastPythonSource, parseFastPythonToArena)
+import Canontra.Parser.Go (parseGoByteString, parseGoSource)
 import Canontra.Parser.Ingest (ingestOutlineSource, ingestSource)
-import Canontra.Parser.JS (parseJSSource)
+import Canontra.Parser.JS (parseJSByteString, parseJSSource)
 import Canontra.Parser.Outline (computeF2Outline, computeF3Outline, parseOutlineGo, parseOutlineJS, parseOutlinePython, parseOutlineRust)
+import Canontra.Parser.Polyglot (parsePolyglotByteString)
 import Canontra.Parser.Python (parsePythonSource)
-import Canontra.Parser.Rust (parseRustSource)
+import Canontra.Parser.Rust (parseRustByteString, parseRustSource)
 import Canontra.Parser.SwissTable (emptySwissTable, swissInternBS, swissLookupBS, swissResolveId)
 import Canontra.Parser.SymbolTable (SymbolId (..), emptySymbolTable, internManyBS, internSymbolBS, preloadPolyglotKeywords, resolveSymbolBS)
 import Canontra.Repository.MerkleDAG (buildMerkleDAG, diffMerkleDAG, merkleDAGRootHash)
@@ -70,13 +67,27 @@ import Canontra.Analysis.Impact (classifySeverity, computeImpactSlice, computeIm
 import Canontra.Analysis.TypeContract (extractTypeContracts)
 import Canontra.Normalize.Algebraic (normalizeAlgebraicProgram)
 import Canontra.Normalize.Alpha (canonicalizeAlphaProgram)
-import Canontra.Analysis.WholeRepoGraph (buildCSRCallGraph, buildCSRDataFlow, buildWholeRepoCallGraph, buildWholeRepoDataFlow, incrementalUpdateWholeRepoGraphs, toCSRCallGraph)
+import Canontra.Analysis.WholeRepoGraph
+  ( buildCSRCallGraph
+  , buildCSRDataFlow
+  , buildWholeRepoCallGraph
+  , buildWholeRepoCallGraphFromSummaries
+  , buildWholeRepoDataFlow
+  , buildWholeRepoDataFlowFromSummaries
+  , extractFileGraphSummary
+  , incrementalUpdateWholeRepoGraphs
+  , toCSRCallGraph
+  )
 import Canontra.Cache.PagedCache (decodeBinaryCacheV5, encodeBinaryCacheV5, lookupBinaryCacheV5)
 import Canontra.Cache.SlabV6 (decodeCSRGraph, decodeSlabV6Binary, encodeCSRGraph, encodeSlabV6Binary, lookupSlabBinaryBS)
+import Canontra.Cache.SlabV7 (SlabV7Entry (..), decodeSlabV7Binary, encodeSlabV7Binary, lookupSlabV7BinaryBS)
 import Canontra.Canonical.SIMDScan (fastCanonicalizeSIMD, isPureAsciiUnixSIMD, scanSourceSIMD)
 import Canontra.Fingerprint.TypeContract (computeFT)
 import Canontra.Fingerprint.WholeRepoCallGraph (computeFWCG)
 import Canontra.Fingerprint.WholeRepoDataFlow (computeFWDF)
+import Canontra.Harness.Guard (matchesGlob, parseGuardTiers)
+import Canontra.Harness.Store (SnapFileRecord (..))
+import Canontra.Harness.SubVersion (classifySnapDeltas, computeFileDeltas, diffFileBundles)
 import Canontra.IR.Expression (Op (..))
 import Canontra.Repository.Parallel (newChaseLevDeque, parMapChunks, parProcessWorkStealing, popBottom, pushBottom, stealBatchTop)
 import Canontra.Repository.Repository (computeRepositoryFingerprint)
@@ -271,146 +282,170 @@ main = do
 
           slabEntries1000 = [ (fePath e, FileMetadata (fePath e) 1024 1700000000, feFingerprints e) | e <- repo1000 ]
           slabV6Bin = encodeSlabV6Binary slabEntries1000 Nothing
+          summaries10 = [extractFileGraphSummary p pr | (p, pr) <- modules10]
+          slabV7Entries10 =
+            [ SlabV7Entry (FileMetadata p 1024 1700000000) (feFingerprints (head repo10)) (Just s)
+            | ((p, _), s) <- zip modules10 summaries10
+            ]
+          slabV7Bin10 = encodeSlabV7Binary slabV7Entries10 Nothing
 
           (wcg10Graph, _) = buildCSRCallGraph modules10
           (wdf10Graph, _) = buildCSRDataFlow modules10
           csrPair10 = toCSRCallGraph wcg10Graph
           csrEncodedBS = LBS.toStrict (BB.toLazyByteString (encodeCSRGraph csrGraph100))
 
+          snapMap1000 = Map.fromList
+            [ (fePath e, SnapFileRecord (fePath e) (unFingerprint (f0Source (feFingerprints e))) 1024 (feFingerprints e))
+            | e <- repo1000
+            ]
+          snapMap1000Mod = Map.insert "src/module_500.py"
+            (SnapFileRecord "src/module_500.py" "modified_f0" 1024 dummyBundleM)
+            snapMap1000
+          snapDirtyDeltas = computeFileDeltas snapMap1000 snapMap1000Mod
+
       defaultMain
         [ bgroup "RQ1: Pipeline Latency across Scales"
             [ bgroup "1. AST Parsing"
-                [ bench "Micro (~25 LOC)"    $ whnf (parsePythonSource "micro.py") microSrc
-                , bench "Small (~85 LOC)"    $ whnf (parsePythonSource "small.py") smallSrc
-                , bench "Medium (~405 LOC)"  $ whnf (parsePythonSource "med.py") medSrc
-                , bench "Large (~1605 LOC)"  $ whnf (parsePythonSource "large.py") largeSrc
-                , bench "XL (~4005 LOC)"     $ whnf (parsePythonSource "xl.py") xlSrc
+                [ bench "Micro (~25 LOC)"    $ nf (parsePythonSource "micro.py") microSrc
+                , bench "Small (~85 LOC)"    $ nf (parsePythonSource "small.py") smallSrc
+                , bench "Medium (~405 LOC)"  $ nf (parsePythonSource "med.py") medSrc
+                , bench "Large (~1605 LOC)"  $ nf (parsePythonSource "large.py") largeSrc
+                , bench "XL (~4005 LOC)"     $ nf (parsePythonSource "xl.py") xlSrc
                 ]
             , bgroup "2. AST Normalization & Serialization"
-                [ bench "Micro (~25 LOC)"    $ whnf (canonicalizeProgram . normalizeProgram) microProg
-                , bench "Small (~85 LOC)"    $ whnf (canonicalizeProgram . normalizeProgram) smallProg
-                , bench "Medium (~405 LOC)"  $ whnf (canonicalizeProgram . normalizeProgram) medProg
-                , bench "Large (~1605 LOC)"  $ whnf (canonicalizeProgram . normalizeProgram) largeProg
-                , bench "XL (~4005 LOC)"     $ whnf (canonicalizeProgram . normalizeProgram) xlProg
+                [ bench "Micro (~25 LOC)"    $ nf (canonicalizeProgram . normalizeProgram) microProg
+                , bench "Small (~85 LOC)"    $ nf (canonicalizeProgram . normalizeProgram) smallProg
+                , bench "Medium (~405 LOC)"  $ nf (canonicalizeProgram . normalizeProgram) medProg
+                , bench "Large (~1605 LOC)"  $ nf (canonicalizeProgram . normalizeProgram) largeProg
+                , bench "XL (~4005 LOC)"     $ nf (canonicalizeProgram . normalizeProgram) xlProg
                 ]
             , bgroup "3. Semantic Graph Analysis"
-                [ bench "Scope Analysis (XL)"        $ whnf analyzeProgramScope xlProg
-                , bench "Call Graph Extraction (XL)"   $ whnf buildCallGraph xlProg
-                , bench "Control-Flow Graph (CFG) (XL)"$ whnf buildCFGs xlProg
-                , bench "Data-Flow Graph (DFG) (XL)"   $ whnf buildDFGs xlProg
+                [ bench "Scope Analysis (XL)"        $ nf analyzeProgramScope xlProg
+                , bench "Call Graph Extraction (XL)"   $ nf buildCallGraph xlProg
+                , bench "Control-Flow Graph (CFG) (XL)"$ nf buildCFGs xlProg
+                , bench "Data-Flow Graph (DFG) (XL)"   $ nf buildDFGs xlProg
                 ]
             , bgroup "4. Cryptographic Hashing"
-                [ bench "F0 Raw Bytes Hash (XL)"     $ whnf computeF0 xlBytes
-                , bench "F1 Structural Hash (XL)"    $ whnf computeF1 xlProg
-                , bench "F2 Declaration Hash (XL)"   $ whnf computeF2 xlProg
-                , bench "F3 Dependency Hash (XL)"    $ whnf computeF3 xlProg
-                , bench "F_CG Call Graph Hash (XL)"  $ whnf computeFCG xlProg
-                , bench "F_CF Control-Flow Hash (XL)"$ whnf computeFCF xlProg
-                , bench "F_DF Data-Flow Hash (XL)"   $ whnf computeFDF xlProg
-                , bench "F4 Composite Hash"          $ whnf (\fp -> computeF4 fp fp fp fp fp fp fp) (Fingerprint "test")
+                [ bench "F0 Raw Bytes Hash (XL)"     $ nf computeF0 xlBytes
+                , bench "F1 Structural Hash (XL)"    $ nf computeF1 xlProg
+                , bench "F2 Declaration Hash (XL)"   $ nf computeF2 xlProg
+                , bench "F3 Dependency Hash (XL)"    $ nf computeF3 xlProg
+                , bench "F_CG Call Graph Hash (XL)"  $ nf computeFCG xlProg
+                , bench "F_CF Control-Flow Hash (XL)"$ nf computeFCF xlProg
+                , bench "F_DF Data-Flow Hash (XL)"   $ nf computeFDF xlProg
+                , bench "F4 Composite Hash"          $ nf (\fp -> computeF4 fp fp fp fp fp fp fp) (Fingerprint "test")
                 ]
             , bgroup "5. Full 8-Tier Pipeline"
-                [ bench "Micro (~25 LOC)"    $ whnf (\s -> computeBundle "micro.py" microBytes s) microSrc
-                , bench "Small (~85 LOC)"    $ whnf (\s -> computeBundle "small.py" smallBytes s) smallSrc
-                , bench "Medium (~405 LOC)"  $ whnf (\s -> computeBundle "med.py" medBytes s) medSrc
-                , bench "Large (~1605 LOC)"  $ whnf (\s -> computeBundle "large.py" largeBytes s) largeSrc
-                , bench "XL (~4005 LOC)"     $ whnf (\s -> computeBundle "xl.py" xlBytes s) xlSrc
+                [ bench "Micro (~25 LOC)"    $ nf (\s -> computeBundle "micro.py" microBytes s) microSrc
+                , bench "Small (~85 LOC)"    $ nf (\s -> computeBundle "small.py" smallBytes s) smallSrc
+                , bench "Medium (~405 LOC)"  $ nf (\s -> computeBundle "med.py" medBytes s) medSrc
+                , bench "Large (~1605 LOC)"  $ nf (\s -> computeBundle "large.py" largeBytes s) largeSrc
+                , bench "XL (~4005 LOC)"     $ nf (\s -> computeBundle "xl.py" xlBytes s) xlSrc
                 ]
             ]
         , bgroup "RQ2: Polyglot Ingestion Pipelines"
-            [ bench "Python Pipeline (~100 LOC)"     $ whnf (\s -> computeBundle "sample.py" smallBytes s) smallSrc
-            , bench "TypeScript Pipeline (~100 LOC)" $ whnf (\s -> computeBundle "sample.ts" tsSmallBytes s) tsSmall
-            , bench "Go Pipeline (~100 LOC)"         $ whnf (\s -> computeBundle "sample.go" goSmallBytes s) goSmall
-            , bench "Rust Pipeline (~100 LOC)"       $ whnf (\s -> computeBundle "sample.rs" rsSmallBytes s) rsSmall
+            [ bench "Python Pipeline (~100 LOC)"     $ nf (\s -> computeBundle "sample.py" smallBytes s) smallSrc
+            , bench "TypeScript Pipeline (~100 LOC)" $ nf (\s -> computeBundle "sample.ts" tsSmallBytes s) tsSmall
+            , bench "Go Pipeline (~100 LOC)"         $ nf (\s -> computeBundle "sample.go" goSmallBytes s) goSmall
+            , bench "Rust Pipeline (~100 LOC)"       $ nf (\s -> computeBundle "sample.rs" rsSmallBytes s) rsSmall
             ]
         , bgroup "RQ3: Mutation Invariance Processing"
-            [ bench "Base Code Evaluation"         $ whnf (computeBundleFromSource "base.py") baseCode
-            , bench "M1: Whitespace Jitter"        $ whnf (computeBundleFromSource "m1.py") mutWhitespace
-            , bench "M2: Comment Churn"            $ whnf (computeBundleFromSource "m2.py") mutComments
-            , bench "M3: Internal Body Edit"       $ whnf (computeBundleFromSource "m3.py") mutBody
+            [ bench "Base Code Evaluation"         $ nf (computeBundleFromSource "base.py") baseCode
+            , bench "M1: Whitespace Jitter"        $ nf (computeBundleFromSource "m1.py") mutWhitespace
+            , bench "M2: Comment Churn"            $ nf (computeBundleFromSource "m2.py") mutComments
+            , bench "M3: Internal Body Edit"       $ nf (computeBundleFromSource "m3.py") mutBody
             ]
         , bgroup "RQ4: Repository Aggregation Scaling (FR)"
-            [ bench "10 Files"     $ whnf computeRepositoryFingerprint repo10
-            , bench "50 Files"     $ whnf computeRepositoryFingerprint repo50
-            , bench "200 Files"    $ whnf computeRepositoryFingerprint repo200
-            , bench "500 Files"    $ whnf computeRepositoryFingerprint repo500
-            , bench "1,000 Files"  $ whnf computeRepositoryFingerprint repo1000
+            [ bench "10 Files"     $ nf computeRepositoryFingerprint repo10
+            , bench "50 Files"     $ nf computeRepositoryFingerprint repo50
+            , bench "200 Files"    $ nf computeRepositoryFingerprint repo200
+            , bench "500 Files"    $ nf computeRepositoryFingerprint repo500
+            , bench "1,000 Files"  $ nf computeRepositoryFingerprint repo1000
             ]
         , bgroup "RQ5: Comparative Baseline Overhead"
-            [ bench "Raw SHA-256 Hashing (XL)"   $ whnf computeF0 xlBytes
-            , bench "AST Parsing Only (XL)"       $ whnf (parsePythonSource "xl.py") xlSrc
-            , bench "Canontra Full 8-Tier (XL)"   $ whnf (\s -> computeBundle "xl.py" xlBytes s) xlSrc
+            [ bench "Raw SHA-256 Hashing (XL)"   $ nf computeF0 xlBytes
+            , bench "AST Parsing Only (XL)"       $ nf (parsePythonSource "xl.py") xlSrc
+            , bench "Canontra Full 8-Tier (XL)"   $ nf (\s -> computeBundle "xl.py" xlBytes s) xlSrc
             ]
         , bgroup "RQ6: High-Performance Optimizations (v0.0.4-alpha)"
-            [ bench "StreamingHash (XL Builder)"  $ whnf hashBuilderDirect (BB.byteString xlBytes)
-            , bench "Standard hashBytes (XL)"     $ whnf hashBytes xlBytes
-            , bench "Fused Normalization (XL)"    $ whnf fusedNormalizeProgram xlProg
-            , bench "Standard Normalization (XL)" $ whnf normalizeProgram xlProg
-            , bench "CompactCFG Conversion (XL)"  $ whnf (map fromControlFlowGraph . buildCFGs) xlProg
-            , bench "CompactDFG Conversion (XL)"  $ whnf (map fromDataFlowGraph . buildDFGs) xlProg
-            , bench "MerkleCache Lookup (Hit)"    $ whnf (lookupCache "src/module_1.py" sampleMeta) populatedCache
-            , bench "Zero-Copy Ingestion (XL)"    $ whnf (\b -> ingestSource "xl.py" b xlSrc) xlBytes
+            [ bench "StreamingHash (XL Builder)"  $ nf hashBuilderDirect (BB.byteString xlBytes)
+            , bench "Standard hashBytes (XL)"     $ nf hashBytes xlBytes
+            , bench "Fused Normalization (XL)"    $ nf fusedNormalizeProgram xlProg
+            , bench "Standard Normalization (XL)" $ nf normalizeProgram xlProg
+            , bench "CompactCFG Conversion (XL)"  $ nf (map fromControlFlowGraph . buildCFGs) xlProg
+            , bench "CompactDFG Conversion (XL)"  $ nf (map fromDataFlowGraph . buildDFGs) xlProg
+            , bench "MerkleCache Lookup (Hit)"    $ nf (lookupCache "src/module_1.py" sampleMeta) populatedCache
+            , bench "Zero-Copy Ingestion (XL)"    $ nf (\b -> ingestSource "xl.py" b xlSrc) xlBytes
             ]
         , bgroup "RQ7: v0.0.5-alpha FlatFusion Direct-to-IR Parser Throughput"
             [ bgroup "Python Parser"
-                [ bench "Small (~85 LOC)"   $ whnf (parsePythonSource "small.py") smallSrc
-                , bench "Med (~405 LOC)"    $ whnf (parsePythonSource "med.py") medSrc
-                , bench "Large (~1605 LOC)" $ whnf (parsePythonSource "large.py") largeSrc
+                [ bench "Small (~85 LOC)"   $ nf (parsePythonSource "small.py") smallSrc
+                , bench "Med (~405 LOC)"    $ nf (parsePythonSource "med.py") medSrc
+                , bench "Large (~1605 LOC)" $ nf (parsePythonSource "large.py") largeSrc
                 ]
             , bgroup "TypeScript Parser"
-                [ bench "Small (~85 LOC)"   $ whnf (parseJSSource "small.ts") tsSmall
-                , bench "Med (~405 LOC)"    $ whnf (parseJSSource "med.ts") tsMed
-                , bench "Large (~1605 LOC)" $ whnf (parseJSSource "large.ts") tsLarge
+                [ bench "Small (~85 LOC)"   $ nf (parseJSSource "small.ts") tsSmall
+                , bench "Med (~405 LOC)"    $ nf (parseJSSource "med.ts") tsMed
+                , bench "Large (~1605 LOC)" $ nf (parseJSSource "large.ts") tsLarge
                 ]
             , bgroup "Go Parser"
-                [ bench "Small (~85 LOC)"   $ whnf (parseGoSource "small.go") goSmall
-                , bench "Med (~405 LOC)"    $ whnf (parseGoSource "med.go") goMed
-                , bench "Large (~1605 LOC)" $ whnf (parseGoSource "large.go") goLarge
+                [ bench "Small (~85 LOC)"   $ nf (parseGoSource "small.go") goSmall
+                , bench "Med (~405 LOC)"    $ nf (parseGoSource "med.go") goMed
+                , bench "Large (~1605 LOC)" $ nf (parseGoSource "large.go") goLarge
                 ]
             , bgroup "Rust Parser"
-                [ bench "Small (~85 LOC)"   $ whnf (parseRustSource "small.rs") rsSmall
-                , bench "Med (~405 LOC)"    $ whnf (parseRustSource "med.rs") rsMed
-                , bench "Large (~1605 LOC)" $ whnf (parseRustSource "large.rs") rsLarge
+                [ bench "Small (~85 LOC)"   $ nf (parseRustSource "small.rs") rsSmall
+                , bench "Small BS (~85 LOC)"$ nf (parseRustByteString "small.rs") rsSmallBytes
+                , bench "Med (~405 LOC)"    $ nf (parseRustSource "med.rs") rsMed
+                , bench "Large (~1605 LOC)" $ nf (parseRustSource "large.rs") rsLarge
+                ]
+            , bgroup "ByteString SIMD Parsers (v0.4.0)"
+                [ bench "FastPython BS (Small)" $ nf (parseFastPythonByteString "small.py") smallBytes
+                , bench "FastPython Src (XL)"   $ nf (parseFastPythonSource "xl.py") xlSrc
+                , bench "JS/TS BS (Small)"      $ nf (parseJSByteString "small.ts") tsSmallBytes
+                , bench "Go BS (Small)"         $ nf (parseGoByteString "small.go") goSmallBytes
+                , bench "Polyglot BS (Py)"      $ nf (parsePolyglotByteString "small.py") smallBytes
+                , bench "Polyglot BS (TS)"      $ nf (parsePolyglotByteString "small.ts") tsSmallBytes
                 ]
             ]
         , bgroup "RQ8: SymbolTable Interning & Resolution"
-            [ bench "Batch Intern 1,000 Identifiers" $ whnf (internManyBS sampleIdentifiers) emptySymbolTable
-            , bench "Single Symbol Intern"           $ whnf (internSymbolBS "identifier_example") benchSymTable
-            , bench "SymbolId Lookup (Hit)"          $ whnf (`resolveSymbolBS` benchSymTable) (SymbolId 42)
-            , bench "Preloaded Polyglot Lookup"      $ whnf (`resolveSymbolBS` preloadPolyglotKeywords) (SymbolId 5)
+            [ bench "Batch Intern 1,000 Identifiers" $ nf (internManyBS sampleIdentifiers) emptySymbolTable
+            , bench "Single Symbol Intern"           $ nf (internSymbolBS "identifier_example") benchSymTable
+            , bench "SymbolId Lookup (Hit)"          $ nf (`resolveSymbolBS` benchSymTable) (SymbolId 42)
+            , bench "Preloaded Polyglot Lookup"      $ nf (`resolveSymbolBS` preloadPolyglotKeywords) (SymbolId 5)
             ]
         , bgroup "RQ9: Selective Outline Mode Speedup for F2 / F3"
             [ bgroup "Python Outline"
-                [ bench "Full AST Parse (Large)"     $ whnf (parsePythonSource "large.py") largeSrc
-                , bench "Outline Parse (Large)"      $ whnf (parseOutlinePython "large.py") largeSrc
-                , bench "F2 Full AST Compute"        $ whnf computeF2 largeProg
-                , bench "F2 Outline Mode Compute"    $ whnf (\s -> case parseOutlinePython "large.py" s of Right o -> computeF2Outline o; Left _ -> Fingerprint "") largeSrc
-                , bench "F3 Full AST Compute"        $ whnf computeF3 largeProg
-                , bench "F3 Outline Mode Compute"    $ whnf (\s -> case parseOutlinePython "large.py" s of Right o -> computeF3Outline o; Left _ -> Fingerprint "") largeSrc
+                [ bench "Full AST Parse (Large)"     $ nf (parsePythonSource "large.py") largeSrc
+                , bench "Outline Parse (Large)"      $ nf (parseOutlinePython "large.py") largeSrc
+                , bench "F2 Full AST Compute"        $ nf computeF2 largeProg
+                , bench "F2 Outline Mode Compute"    $ nf (\s -> case parseOutlinePython "large.py" s of Right o -> computeF2Outline o; Left _ -> Fingerprint "") largeSrc
+                , bench "F3 Full AST Compute"        $ nf computeF3 largeProg
+                , bench "F3 Outline Mode Compute"    $ nf (\s -> case parseOutlinePython "large.py" s of Right o -> computeF3Outline o; Left _ -> Fingerprint "") largeSrc
                 ]
             , bgroup "Polyglot Outline Extraction"
-                [ bench "TS Outline (Large)"         $ whnf (parseOutlineJS "large.ts") tsLarge
-                , bench "Go Outline (Large)"         $ whnf (parseOutlineGo "large.go") goLarge
-                , bench "Rust Outline (Large)"       $ whnf (parseOutlineRust "large.rs") rsLarge
-                , bench "IngestOutlineSource (Large)"$ whnf (\b -> ingestOutlineSource "large.py" b largeSrc) largeBytes
+                [ bench "TS Outline (Large)"         $ nf (parseOutlineJS "large.ts") tsLarge
+                , bench "Go Outline (Large)"         $ nf (parseOutlineGo "large.go") goLarge
+                , bench "Rust Outline (Large)"       $ nf (parseOutlineRust "large.rs") rsLarge
+                , bench "IngestOutlineSource (Large)"$ nf (\b -> ingestOutlineSource "large.py" b largeSrc) largeBytes
                 ]
             ]
         , bgroup "RQ10: v0.0.6-alpha Hardware-Speed Engines"
             [ bgroup "Engine 1: SWAR FastScan"
-                [ bench "SWAR scanAsciiAndLineEndings (XL)" $ whnf scanAsciiAndLineEndings xlBytes
-                , bench "SWAR fastCanonicalizeBS (XL)"       $ whnf fastCanonicalizeBS xlBytes
-                , bench "Standard Unicode canonicalizeText (XL)" $ whnf canonicalizeText xlSrc
+                [ bench "SWAR scanAsciiAndLineEndings (XL)" $ nf scanAsciiAndLineEndings xlBytes
+                , bench "SWAR fastCanonicalizeBS (XL)"       $ nf fastCanonicalizeBS xlBytes
+                , bench "Standard Unicode canonicalizeText (XL)" $ nf canonicalizeText xlSrc
                 ]
             , bgroup "Engine 2: Fused Direct-to-Hash Streaming"
-                [ bench "fusedHashProgram F1 Direct (XL)"   $ whnf fusedHashProgram xlProg
-                , bench "Standard 3-Pass F1 Compute (XL)"   $ whnf (hashBytes . canonicalizeProgram . normalizeProgram) xlProg
-                , bench "fusedHashDeclarations F2 Direct (XL)" $ whnf (fusedHashDeclarations . extractDeclarations) xlProg
+                [ bench "fusedHashProgram F1 Direct (XL)"   $ nf fusedHashProgram xlProg
+                , bench "Standard 3-Pass F1 Compute (XL)"   $ nf (hashBytes . canonicalizeProgram . normalizeProgram) xlProg
+                , bench "fusedHashDeclarations F2 Direct (XL)" $ nf (fusedHashDeclarations . extractDeclarations) xlProg
                 ]
             , bgroup "Engine 3: Compact Binary Merkle Cache Index (CNTR v2)"
-                [ bench "encodeBinaryCache (1,000 files)"   $ whnf encodeBinaryCache largeCache
-                , bench "decodeBinaryCache (1,000 files)"   $ whnf decodeBinaryCache largeCacheBin
-                , bench "lookupBinaryCache O(log N) Hit"    $ whnf (lookupBinaryCache "src/module_500.py" (FileMetadata "src/module_500.py" 1024 1700000000)) largeCacheBin
-                , bench "Legacy JSON Aeson Decode (1,000 files)" $ whnf (Aeson.decodeStrict :: BS.ByteString -> Maybe MerkleCache) largeCacheJSON
+                [ bench "encodeBinaryCache (1,000 files)"   $ nf encodeBinaryCache largeCache
+                , bench "decodeBinaryCache (1,000 files)"   $ nf decodeBinaryCache largeCacheBin
+                , bench "lookupBinaryCache O(log N) Hit"    $ nf (lookupBinaryCache "src/module_500.py" (FileMetadata "src/module_500.py" 1024 1700000000)) largeCacheBin
+                , bench "Legacy JSON Aeson Decode (1,000 files)" $ nf (Aeson.decodeStrict :: BS.ByteString -> Maybe MerkleCache) largeCacheJSON
                 ]
             , bgroup "Engine 4: Dynamic Work-Stealing Parallel Scheduler"
                 [ bench "parMapChunks 1,000 Tasks"          $ nfIO (parMapChunks pure [1..1000 :: Int])
@@ -418,83 +453,83 @@ main = do
             ]
         , bgroup "RQ11: v0.0.7-alpha Ultra-Low Latency Architecture Engines"
             [ bgroup "Engine 1: Radix-Directed Binary Cache (CNTR v3)"
-                [ bench "lookupBinaryCache Radix Hit (1,000 files)" $ whnf (lookupBinaryCache "src/module_500.py" (FileMetadata "src/module_500.py" 1024 1700000000)) largeCacheBin
-                , bench "encodeBinaryCache with Radix Directory"    $ whnf encodeBinaryCache largeCache
-                , bench "decodeBinaryCache v3 (1,000 files)"        $ whnf decodeBinaryCache largeCacheBin
+                [ bench "lookupBinaryCache Radix Hit (1,000 files)" $ nf (lookupBinaryCache "src/module_500.py" (FileMetadata "src/module_500.py" 1024 1700000000)) largeCacheBin
+                , bench "encodeBinaryCache with Radix Directory"    $ nf encodeBinaryCache largeCache
+                , bench "decodeBinaryCache v3 (1,000 files)"        $ nf decodeBinaryCache largeCacheBin
                 ]
             , bgroup "Engine 2: Flat Linear Arena AST"
-                [ bench "programToLinearAST Linearization (XL)"     $ whnf programToLinearAST xlProg
-                , bench "fusedHashLinearAST Direct Arena Hash (XL)"  $ whnf fusedHashLinearAST xlArena
+                [ bench "programToLinearAST Linearization (XL)"     $ nf programToLinearAST xlProg
+                , bench "fusedHashLinearAST Direct Arena Hash (XL)"  $ nf fusedHashLinearAST xlArena
                 ]
             , bgroup "Engine 3: SWAR Direct-to-IR FastPython Parser"
-                [ bench "parseFastPythonByteString Direct (XL)"      $ whnf (parseFastPythonByteString "xl.py") xlBytes
-                , bench "parseFastPythonToArena Direct (XL)"        $ whnf (parseFastPythonToArena "xl.py") xlSrc
+                [ bench "parseFastPythonByteString Direct (XL)"      $ nf (parseFastPythonByteString "xl.py") xlBytes
+                , bench "parseFastPythonToArena Direct (XL)"        $ nf (parseFastPythonToArena "xl.py") xlSrc
                 ]
             , bgroup "Engine 4: Isomorphic Incremental Merkle DAG"
-                [ bench "buildMerkleDAG (1,000 files)"              $ whnf buildMerkleDAG repoEntries1000
-                , bench "merkleDAGRootHash Root Evaluation"         $ whnf merkleDAGRootHash dag1000
-                , bench "diffMerkleDAG (1 delta in 1,000 files)"    $ whnf (diffMerkleDAG dag1000) dag1000Mod
+                [ bench "buildMerkleDAG (1,000 files)"              $ nf buildMerkleDAG repoEntries1000
+                , bench "merkleDAGRootHash Root Evaluation"         $ nf merkleDAGRootHash dag1000
+                , bench "diffMerkleDAG (1 delta in 1,000 files)"    $ nf (diffMerkleDAG dag1000) dag1000Mod
                 ]
             , bgroup "Engine 5: SwissTable Open-Addressing Interning"
-                [ bench "swissInternBS 1,000 Symbols"               $ whnf (\ids -> foldl' (\(_, tbl) bs -> swissInternBS tbl bs) (SymbolId 0, emptySwissTable 1024) ids) sampleIdentifiers
-                , bench "swissLookupBS Hit"                         $ whnf (swissLookupBS benchSwissTable) "identifier_500"
-                , bench "swissResolveId Inverse Lookup"             $ whnf (swissResolveId benchSwissTable) (SymbolId 500)
+                [ bench "swissInternBS 1,000 Symbols"               $ nf (\ids -> foldl' (\(_, tbl) bs -> swissInternBS tbl bs) (SymbolId 0, emptySwissTable 1024) ids) sampleIdentifiers
+                , bench "swissLookupBS Hit"                         $ nf (swissLookupBS benchSwissTable) "identifier_500"
+                , bench "swissResolveId Inverse Lookup"             $ nf (swissResolveId benchSwissTable) (SymbolId 500)
                 ]
             ]
         , bgroup "RQ12: v0.0.9-alpha Whole-Repo Intelligence & Verification"
             [ bgroup "Engine 1: Whole-Repo Call Graph (F_WCG)"
-                [ bench "buildWholeRepoCallGraph (10 modules)"  $ whnf buildWholeRepoCallGraph modules10
-                , bench "computeFWCG (10 modules)"             $ whnf computeFWCG modules10
+                [ bench "buildWholeRepoCallGraph (10 modules)"  $ nf buildWholeRepoCallGraph modules10
+                , bench "computeFWCG (10 modules)"             $ nf computeFWCG modules10
                 ]
             , bgroup "Engine 2: Whole-Repo Inter-Procedural Data-Flow (F_WDF)"
-                [ bench "buildWholeRepoDataFlow (10 modules)"   $ whnf buildWholeRepoDataFlow modules10
-                , bench "computeFWDF (10 modules)"             $ whnf computeFWDF modules10
+                [ bench "buildWholeRepoDataFlow (10 modules)"   $ nf buildWholeRepoDataFlow modules10
+                , bench "computeFWDF (10 modules)"             $ nf computeFWDF modules10
                 ]
             , bgroup "Engine 3: Semantic Change Impact Slicing (CIA)"
-                [ bench "classifySeverity (Interface Mutation)" $ whnf (classifySeverity (feFingerprints sampleBundle)) (feFingerprints (head repo1000))
-                , bench "computeImpactSlice (10 modules)"       $ whnf (\b -> computeImpactSlice "src/module_1.py" (feFingerprints sampleBundle) b wcg10 (map fst modules10)) (feFingerprints (head repo1000))
+                [ bench "classifySeverity (Interface Mutation)" $ nf (classifySeverity (feFingerprints sampleBundle)) (feFingerprints (head repo1000))
+                , bench "computeImpactSlice (10 modules)"       $ nf (\b -> computeImpactSlice "src/module_1.py" (feFingerprints sampleBundle) b wcg10 (map fst modules10)) (feFingerprints (head repo1000))
                 ]
             , bgroup "Engine 4: Structural Type Contract Invariance (F_T)"
-                [ bench "extractTypeContracts (XL)"             $ whnf extractTypeContracts xlProg
-                , bench "computeFT (XL)"                        $ whnf computeFT xlProg
+                [ bench "extractTypeContracts (XL)"             $ nf extractTypeContracts xlProg
+                , bench "computeFT (XL)"                        $ nf computeFT xlProg
                 ]
             , bgroup "Engine 5: Memory-Mapped Paged Radix Cache (CNTR v5)"
-                [ bench "encodeBinaryCacheV5 (1,000 files)"     $ whnf encodeBinaryCacheV5 largeCache
-                , bench "decodeBinaryCacheV5 (1,000 files)"     $ whnf decodeBinaryCacheV5 largeCacheV5Bin
-                , bench "lookupBinaryCacheV5 Hit"               $ whnf (lookupBinaryCacheV5 "src/module_500.py" (FileMetadata "src/module_500.py" 1024 1700000000)) largeCacheV5Bin
+                [ bench "encodeBinaryCacheV5 (1,000 files)"     $ nf encodeBinaryCacheV5 largeCache
+                , bench "decodeBinaryCacheV5 (1,000 files)"     $ nf decodeBinaryCacheV5 largeCacheV5Bin
+                , bench "lookupBinaryCacheV5 Hit"               $ nf (lookupBinaryCacheV5 "src/module_500.py" (FileMetadata "src/module_500.py" 1024 1700000000)) largeCacheV5Bin
                 ]
             , bgroup "Engine 6: Metamorphic Mutation & Verification"
-                [ bench "verifyMetamorphicProgramTransform (XL)"$ whnf (`verifyMetamorphicProgramTransform` (ReformatWhitespaceTrivia 4)) xlProg
-                , bench "verifyProgramMutation (XL)"            $ whnf (`verifyProgramMutation` (MutFlipArithmeticOp OpAdd OpSub)) xlProg
-                , bench "runMetamorphicSuite (Polyglot Corpus)" $ whnf runMetamorphicSuite polyglotFixtures
+                [ bench "verifyMetamorphicProgramTransform (XL)"$ nf (`verifyMetamorphicProgramTransform` (ReformatWhitespaceTrivia 4)) xlProg
+                , bench "verifyProgramMutation (XL)"            $ nf (`verifyProgramMutation` (MutFlipArithmeticOp OpAdd OpSub)) xlProg
+                , bench "runMetamorphicSuite (Polyglot Corpus)" $ nf runMetamorphicSuite polyglotFixtures
                 ]
             ]
         , bgroup "RQ13: v0.2.0 Unboxed CSR Graph Engine"
             [ bgroup "Engine 1: CSR Construction & Query"
-                [ bench "buildCSRGraph (100 nodes, 500 edges)" $ whnf (buildCSRGraph 100) csrEdges500
-                , bench "csrHasEdge Binary Search (Hit)"         $ whnf (\g -> csrHasEdge g 10 37) csrGraph100
-                , bench "transposeCSR Linear Transpose"          $ whnf transposeCSR csrGraph100
-                , bench "tarjanSCC Cycle Detection"             $ whnf tarjanSCC csrGraph100
-                , bench "condenseSCC Canonical DAG"             $ whnf condenseSCC csrGraph100
-                , bench "forwardReachabilityCone (100 nodes)"    $ whnf (\g -> forwardReachabilityCone g [10]) csrGraph100
+                [ bench "buildCSRGraph (100 nodes, 500 edges)" $ nf (buildCSRGraph 100) csrEdges500
+                , bench "csrHasEdge Binary Search (Hit)"         $ nf (\g -> csrHasEdge g 10 37) csrGraph100
+                , bench "transposeCSR Linear Transpose"          $ nf transposeCSR csrGraph100
+                , bench "tarjanSCC Cycle Detection"             $ nf tarjanSCC csrGraph100
+                , bench "condenseSCC Canonical DAG"             $ nf condenseSCC csrGraph100
+                , bench "forwardReachabilityCone (100 nodes)"    $ nf (\g -> forwardReachabilityCone g [10]) csrGraph100
                 ]
             , bgroup "Engine 2: Whole-Repo CSR Synthesis"
-                [ bench "buildCSRCallGraph (10 modules)"        $ whnf buildCSRCallGraph modules10
-                , bench "buildCSRDataFlow (10 modules)"         $ whnf buildCSRDataFlow modules10
+                [ bench "buildCSRCallGraph (10 modules)"        $ nf buildCSRCallGraph modules10
+                , bench "buildCSRDataFlow (10 modules)"         $ nf buildCSRDataFlow modules10
                 ]
             ]
         , bgroup "RQ14: v0.2.0 CNTR\\x06 Zero-Copy Memory-Mapped Slab Cache"
-            [ bench "encodeSlabV6Binary (1,000 files)"          $ whnf (`encodeSlabV6Binary` Nothing) slabEntries1000
-            , bench "decodeSlabV6Binary (1,000 files)"          $ whnf decodeSlabV6Binary slabV6Bin
-            , bench "lookupSlabBinaryBS Zero-Copy Warm Hit"     $ whnf (\bs -> lookupSlabBinaryBS "src/module_500.py" (FileMetadata "src/module_500.py" 1024 1700000000) bs) slabV6Bin
-            , bench "encodeCSRGraph Binary Serialization"       $ whnf (LBS.toStrict . BB.toLazyByteString . encodeCSRGraph) csrGraph100
-            , bench "decodeCSRGraph Binary Deserialization"     $ whnf decodeCSRGraph csrEncodedBS
+            [ bench "encodeSlabV6Binary (1,000 files)"          $ nf (`encodeSlabV6Binary` Nothing) slabEntries1000
+            , bench "decodeSlabV6Binary (1,000 files)"          $ nf decodeSlabV6Binary slabV6Bin
+            , bench "lookupSlabBinaryBS Zero-Copy Warm Hit"     $ nf (\bs -> lookupSlabBinaryBS "src/module_500.py" (FileMetadata "src/module_500.py" 1024 1700000000) bs) slabV6Bin
+            , bench "encodeCSRGraph Binary Serialization"       $ nf (LBS.toStrict . BB.toLazyByteString . encodeCSRGraph) csrGraph100
+            , bench "decodeCSRGraph Binary Deserialization"     $ nf decodeCSRGraph csrEncodedBS
             ]
         , bgroup "RQ15: v0.2.0 SIMD FastScan & Chase-Lev Work-Stealing"
             [ bgroup "Engine 1: 256-Bit Hardware SIMD Scan"
-                [ bench "scanSourceSIMD 256-Bit (XL)"           $ whnf scanSourceSIMD xlBytes
-                , bench "isPureAsciiUnixSIMD FastPath (XL)"     $ whnf isPureAsciiUnixSIMD xlBytes
-                , bench "fastCanonicalizeSIMD (XL)"             $ whnf fastCanonicalizeSIMD xlBytes
+                [ bench "scanSourceSIMD 256-Bit (XL)"           $ nf scanSourceSIMD xlBytes
+                , bench "isPureAsciiUnixSIMD FastPath (XL)"     $ nf isPureAsciiUnixSIMD xlBytes
+                , bench "fastCanonicalizeSIMD (XL)"             $ nf fastCanonicalizeSIMD xlBytes
                 ]
             , bgroup "Engine 2: Chase-Lev Lock-Free Work-Stealing"
                 [ bench "Chase-Lev Deque Push/Pop/Steal"        $ nfIO $ do
@@ -506,20 +541,34 @@ main = do
                 , bench "parProcessWorkStealing (1,000 tasks)"  $ nfIO $ parProcessWorkStealing (\x -> pure (x * (2 :: Int))) [1..1000 :: Int]
                 ]
             , bgroup "Engine 3: Localized Incremental Graph Delta"
-                [ bench "spliceCSREdges Localized Invalidation" $ whnf (\g -> spliceCSREdges g [10] [(10, 20, 1)]) csrGraph100
-                , bench "incrementalUpdateWholeRepoGraphs (10 modules)" $ whnf (\mods -> incrementalUpdateWholeRepoGraphs wcg10Graph wdf10Graph mods ["src/module_1.py"]) modules10
+                [ bench "spliceCSREdges Localized Invalidation" $ nf (\g -> spliceCSREdges g [10] [(10, 20, 1)]) csrGraph100
+                , bench "incrementalUpdateWholeRepoGraphs (10 modules)" $ nf (\mods -> incrementalUpdateWholeRepoGraphs wcg10Graph wdf10Graph mods ["src/module_1.py"]) modules10
                 ]
             ]
         , bgroup "RQ16: v0.3.0 Bound Alpha-Canonicalization & CFG RPO"
-            [ bench "canonicalizeAlphaProgram (Medium)"     $ whnf canonicalizeAlphaProgram medProg
-            , bench "canonicalizeAlphaProgram (XL)"         $ whnf canonicalizeAlphaProgram xlProg
-            , bench "canonicalizeCFGRPO (XL)"               $ whnf (map canonicalizeCFGRPO . buildCFGs) xlProg
+            [ bench "canonicalizeAlphaProgram (Medium)"     $ nf canonicalizeAlphaProgram medProg
+            , bench "canonicalizeAlphaProgram (XL)"         $ nf canonicalizeAlphaProgram xlProg
+            , bench "canonicalizeCFGRPO (XL)"               $ nf (map canonicalizeCFGRPO . buildCFGs) xlProg
             ]
         , bgroup "RQ17: v0.3.0 Algebraic Normalization & CSR Batch CIA 2.0"
-            [ bench "normalizeAlgebraicProgram (Medium)"    $ whnf normalizeAlgebraicProgram medProg
-            , bench "normalizeAlgebraicProgram (XL)"        $ whnf normalizeAlgebraicProgram xlProg
-            , bench "computeImpactSliceCSR (10 modules)"    $ whnf (\b -> computeImpactSliceCSR "src/module_1.py" (feFingerprints sampleBundle) b csrPair10 (map fst modules10)) (feFingerprints (head repo1000))
-            , bench "computeBatchImpactSliceCSR (PR batch)" $ whnf (\b -> computeBatchImpactSliceCSR [("src/module_1.py", feFingerprints sampleBundle, b)] csrPair10 (map fst modules10)) (feFingerprints (head repo1000))
+            [ bench "normalizeAlgebraicProgram (Medium)"    $ nf normalizeAlgebraicProgram medProg
+            , bench "normalizeAlgebraicProgram (XL)"        $ nf normalizeAlgebraicProgram xlProg
+            , bench "computeImpactSliceCSR (10 modules)"    $ nf (\b -> computeImpactSliceCSR "src/module_1.py" (feFingerprints sampleBundle) b csrPair10 (map fst modules10)) (feFingerprints (head repo1000))
+            , bench "computeBatchImpactSliceCSR (PR batch)" $ nf (\b -> computeBatchImpactSliceCSR [("src/module_1.py", feFingerprints sampleBundle, b)] csrPair10 (map fst modules10)) (feFingerprints (head repo1000))
+            ]
+        , bgroup "RQ18: v0.4.0 SlabV7 & Summary Synthesis"
+            [ bench "encodeSlabV7Binary (10 modules)"                 $ nf (`encodeSlabV7Binary` Nothing) slabV7Entries10
+            , bench "decodeSlabV7Binary (10 modules)"                 $ nf decodeSlabV7Binary slabV7Bin10
+            , bench "lookupSlabV7BinaryBS (Warm Hit)"                 $ nf (lookupSlabV7BinaryBS "src/module_1.py" (FileMetadata "src/module_1.py" 1024 1700000000)) slabV7Bin10
+            , bench "buildWholeRepoCallGraphFromSummaries (10 mods)"  $ nf buildWholeRepoCallGraphFromSummaries summaries10
+            , bench "buildWholeRepoDataFlowFromSummaries (10 mods)"   $ nf buildWholeRepoDataFlowFromSummaries summaries10
+            ]
+        , bgroup "RQ19: v0.4.0 Stateless AI Harness Sub-Versioning (canontra snap)"
+            [ bench "diffFileBundles (9-tier bundle comparison)"      $ nf (diffFileBundles (feFingerprints sampleBundle)) dummyBundleM
+            , bench "computeFileDeltas (1,000 files, 1 dirty)"        $ nf (computeFileDeltas snapMap1000) snapMap1000Mod
+            , bench "classifySnapDeltas (dirty delta triage)"         $ nf classifySnapDeltas snapDirtyDeltas
+            , bench "parseGuardTiers (F2,F3,F_T)"                     $ nf parseGuardTiers "F2,F3,F_T"
+            , bench "matchesGlob (**/*.py)"                           $ nf (matchesGlob "**/*.py") "src/module_500.py"
             ]
         ]
     _ -> putStrLn "Error initializing benchmark source fixtures."

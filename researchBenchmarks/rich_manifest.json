@@ -74,9 +74,9 @@
         {
             "fingerprints": {
                 "call_graph": "0f920a226711f8be53d4f06bc7d3fa8236fac37220dc719f0c323d6d1b37cd3d",
-                "composite": "7029daa7e03bb3a8323af1dafcee7f5bb3fa546e4d48e3bad552c01c3a941906",
+                "composite": "53e73fe1012452d61b2091f096e5812c87065209f6084b1b6bb00da54bd95fd4",
                 "control_flow": "c8516d80c4bc827c3bf960e0c97fe5e11301853706bbf8c07683a47c0029457d",
-                "data_flow": "bd8b6818ace956c69817b53155a4b12691e1f6db28a1c500b258533c8f373e03",
+                "data_flow": "81bb2af444c7a9e4d323d8604dd75a5ee6a4f209619f5451c4f62487c555f862",
                 "declaration": "4322fd2bc0a137d1375b37b3b2e2b4715b3d3dd7ca9682438d4fea0f8437fad3",
                 "dependency": "c2b0a0058dc54a49130f28da0b42d8bd3d3a752ea8e01e01698d723b1748bf45",
                 "source": "e118301b980fdb6e1670eea4d2f02ad308e66c3a7c61918f12203d1fbae1854c",
@@ -102,9 +102,9 @@
         {
             "fingerprints": {
                 "call_graph": "bae2de3d7f3e3ee159560a2504f2cab19d7dc45f3b4b5b75bd668ff6d9eefcbd",
-                "composite": "302655148350bb5763a9a68b6a70c2e04338b8b997ce23d021e6accf9cf201e6",
+                "composite": "90ba9abef4e1089e9b8a243145efdd3f43cb44fd396f8c68abc221aa85bc67a7",
                 "control_flow": "fd193da3e1839970169af5ce54356d9c97169df2ab076413c6fc120465c69532",
-                "data_flow": "ae6a22d1fd10b6143c44dd05aed29268223cee0894b7c78015d09cf8d83a944e",
+                "data_flow": "25cf721fe386758e3a5bf746edcb2d588b84703d3cace4b5a8b53934903f6110",
                 "declaration": "a5c7dc2102bddaf5183d3980b077811a284e1577c18a7928ab8271cfcb4d9986",
                 "dependency": "93ce313a4a0a2c0a4ab4ac8ffe4f34392286b0ff3024ffa99b6a5814a7ead4e2",
                 "source": "dcd497f9e3b5ba1a6c579af0e8e314d9455bc3565d5f210d21e4e8e8c460f7c6",
@@ -242,13 +242,13 @@
         {
             "fingerprints": {
                 "call_graph": "9dc9a7fededca21e32229d124798bd6f84831932037d6466ed3336464751f18e",
-                "composite": "67abf6cbf27e74a9d2ddb1b1145a0a85b21fe4cb5ce936f6d5cec7b643e5fb95",
-                "control_flow": "df3055b7c961faeab1bb48d7ce24421ce6f73d7fcdffbc502156c6bc2216a7bc",
-                "data_flow": "0f805e9c5d1d5943de0bc63992ad9826819845e4b9cf497bcfecdbebabfaf12b",
+                "composite": "476c9acaf1698f90e8e4a16c5faf641997d1020df33a68e0a407ae2f6a8127b4",
+                "control_flow": "c36151c31d98386dbdd5c605d72b931e6073977eab888ed79049f7c608ca38bc",
+                "data_flow": "143d7f83136215fe3fdc479b8b4a9a41722542959d3b7810eeb971c4bd278bb3",
                 "declaration": "7979efcbd1f3f8fd54c6ddb08a3db8f026f848e6001a706715207a7bdfa775d2",
                 "dependency": "bf51aff7f3d82627af7a594f5670aed097aa4352c37944805518d7e349ed4798",
                 "source": "e138321b12f2a79b825e1a184e43cb0cdfba33fc48d388af24e869aa1b2e28a2",
-                "structural": "2f8559f25fdc6dddcb1c887c689f0f184a6ca40b2b6a6761bb7645484aa6d238",
+                "structural": "d9bd9c68254a788d600473fe4651c7607390844f303e8188e34241ffcb883b7f",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "examples\\print_calendar.py"
@@ -368,13 +368,13 @@
         {
             "fingerprints": {
                 "call_graph": "4a674dc886d4e88aebee25710b58a72052f58bbfd6a421d7e566c1f68e2dfc06",
-                "composite": "2498b233e97c46637d330c48846a1a4c16a63f5f67dc5856b4fe67223af9473e",
-                "control_flow": "3da3a66622dfa128ab3c434fbb7223b6d56a39d8758e3fa785caa2f6c5592a97",
-                "data_flow": "620fffe8838e73cccf825553371cd371a20f066826b6439e16a2864b437d536a",
+                "composite": "833609e18e5786eed8bd23a6ded46740c14d95f9fc56033f0396a98c97feddb9",
+                "control_flow": "00271ee9c8ecce1bbdf8a6238886925f9dcea6c2526c12a409f1914e1657ded8",
+                "data_flow": "47252cda1a2dca00d2d0594b96a75056374bbcd27bca467c6062ceeb72534306",
                 "declaration": "6e41b8d8f5b3d2fe7f47fd2db4835e37046ec5c0e64fdb64e88d91a0d1da0cc0",
                 "dependency": "7b0e9a8c568f2dc4966dbd9f4f5fd44431e892a5b0d228c9b4a81c4a6e17891e",
                 "source": "97dd9bde0db585f74f856d75950f23a80c94d3f82bc896c87cff54bee827c8d3",
-                "structural": "646f4ddf9d9110096dcbe8f1d7ce9fedfbb429d17ef6e5f7594df1dacf112123",
+                "structural": "137570a7f6a925386466b703d17a558f4f61ae55e2428fe9a6e363f54a8353b0",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "examples\\tree.py"
@@ -382,13 +382,13 @@
         {
             "fingerprints": {
                 "call_graph": "03a20e2fbc23a4c3c64803d37d1dfd36055e209a4e602bbd6162a94a3a0fd075",
-                "composite": "fe566a53fa6c1bb555055b8c439d515c02e7243f57c82e5c5a489b3e55d97430",
-                "control_flow": "7c4d4cfd867aa57cea49f09bbac7b4055ca1bbe10729a469a44a8a6596b22903",
-                "data_flow": "ac2c06ee48a70a209e88fe5c304a3c4cbcc486635d9eae60cae77a514e398dab",
+                "composite": "42a5d2ebb64304393ced6b7093b1da249be8239954697e7261b44cc1f7549682",
+                "control_flow": "08b977dba355d2c1ad21486903024d75189bf2cf6ae6f083df9f19c085a15d3e",
+                "data_flow": "e3053a0fe0d55bc8b9de98bf494dc91fb3f43bbee1300d5dcd67c66ce0e0b3b5",
                 "declaration": "f727afa13041da9bdb56aac4593a91710f8ff2cee76c58cbdc639153b5ec6650",
                 "dependency": "6b6171ae8b9f1f0ea13711d3434a2ba2ed83bd647c5c906f4991a921cd203e12",
                 "source": "52689685c2949985f695e6eef93581767dc80de07e8c143c751baa6d3f216515",
-                "structural": "5bd73277c036f403bf0c8d38746f304a3b0e9323519a5eea6dd93b10ee135010",
+                "structural": "2d4873229b4bf820d5cbe9c752735f4f7868cc39b7843a7e282f1f9bdce0021a",
                 "type_contract": "b3bb8364858b170306321b4455041efaa9f2ba3f50624c53cc39c6d10cda32f0"
             },
             "path": "rich\\__main__.py"
@@ -410,13 +410,13 @@
         {
             "fingerprints": {
                 "call_graph": "623dc0fc46a0424837bed4f1c3264a97b593e962434adf0d8a04f7e6b7317d36",
-                "composite": "0e2eeda7489f4255a76adff0dc649ef4e1eca9bb299c6d11017a2b7a77c77586",
-                "control_flow": "b85a5a2aa46c7e7440acfd80359d3677f7b70ad1cdc326271cea927f7255b9d4",
-                "data_flow": "270b45dbb5300ee3ad2d61e5067367169200c1e5394b364b3e85c1660b5f1746",
+                "composite": "021e1bff6be230be9d035b346c9f927a16f94e72365a5034029090555498c5ce",
+                "control_flow": "ab60cd30dabe9f6e051c05e313389bd00b306b424ff69cedd65303d14eeb6512",
+                "data_flow": "51712bfd8543f10eee295aaf745ba3356b05b30514a704fcf221771045ac68d2",
                 "declaration": "4322fd2bc0a137d1375b37b3b2e2b4715b3d3dd7ca9682438d4fea0f8437fad3",
                 "dependency": "48b9b34b851a03302c02d0519a1b741babdbf7e4dbabf93c7a7f1ea7db057e7a",
                 "source": "baec8d4cc537a72b96cd59e26936b443cb477fb2929c291ff808a91e26e120b5",
-                "structural": "e79efe0ba756ee39618064ae74db920a80b60490af558926e6f96c16c39ceaaf",
+                "structural": "a534e620053b89a218f5a04fbf2af919e0b81bc9419013205f4a9e0030320770",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "rich\\_export_format.py"
@@ -452,9 +452,9 @@
         {
             "fingerprints": {
                 "call_graph": "20a1382fc35cfc288323204ab871dd10ee07d651717fb04bcdc4144655d4ce58",
-                "composite": "03e59b36963c975fe7839701f2ddb594702f4936da8a9eabb18d74d922c80a07",
+                "composite": "fdbc018b57de57cd8070b893c922c5857a45b65bc7d853a5a9a9b065e4fa4a36",
                 "control_flow": "5a5c1ee2cb8984c5dc180af46e01dd6f60a1c6d4ad429f199bf6fdfde428a1de",
-                "data_flow": "a6135d96c2d71b15109a2baa73e2d21606561b70d4bfa7de1d0469b19f4f85ee",
+                "data_flow": "4d9f8e97f2c5439623859c63eaa1d5f52c86294c54ed327f710f282c80765234",
                 "declaration": "1b329be612d3738bd8728316aad87a4603eaa599306c1344b74e3a53745bbf05",
                 "dependency": "48779f6a08f3f93f7ade6e1ae486358cf5b4abade40ee4ea062f1e739c831b42",
                 "source": "61752561f4f949b9aafe91acc156fe702fcb3437792bb725fb824b2f57f26f57",
@@ -522,9 +522,9 @@
         {
             "fingerprints": {
                 "call_graph": "5f221a615600689910cf4f27f4202808ae1cb8c5a9d04866b44f24591dde7c87",
-                "composite": "4f5bd117c1d7b075ca51f7fd69bce9b5bb7044c0de0c2cd9418a1ee55c8f77f4",
+                "composite": "a2dfdbe69809dc33f1f1296a6ffbf690c00fbc8aafae2521b82d4f79d3d9fe4b",
                 "control_flow": "46b722570a9568b9c9ec4d33a6e8a69f350d67c52312b83b84d9a6ba55c58f48",
-                "data_flow": "48b39105fd3fba8a9f904fcae1b0a4d3781b621a35b6312ce7fd879a43031295",
+                "data_flow": "a2399fa0cfc9e2c0427b7e0a82ee6a0cb645565e14f8ab2c5783b77c71d709f5",
                 "declaration": "65d85a4997b385d0d0969efd815f463c0c387bbad1d8aca80dbcb088be5f7fb6",
                 "dependency": "2953610ba9914215b7e365a0936d4e78bb2eb83c114a4e1fdd6bed3d424260ab",
                 "source": "34e0a8c1368ddeb5f078362f0b261d27d1e4dbd1f496de45c18a2e247334b7fe",
@@ -844,14 +844,14 @@
         {
             "fingerprints": {
                 "call_graph": "123e88e0d82f5f78800d78b3377013c6e986aa40312f282cca9f30c2d8895f52",
-                "composite": "f318cba7f3908874277baae188e60aa12949adbd130feaa2f53437b7343aee54",
+                "composite": "6016bd547452e3e6729a29b0fd4cdd1bebaa92af34a6d33767596f9c3724d3ba",
                 "control_flow": "1ea730ed3f834951e6306681a6a45822e7c5f0f44f0ab871ae9ed60e32b8e37d",
                 "data_flow": "7a95a34a32415d6cc8d81c22f73903f3726ae08e74df6b1e32000e608e6e2b9b",
                 "declaration": "a4057a35819061e6375bc1b96f0bc1b4919abbd4bbe2bac2dadfbe67578a98c3",
                 "dependency": "f0cfb31db8145715aad2a0b5def01f9b4d59dd74114c16dc9f3f16e576c19f9f",
                 "source": "c711113ff709542356adec28d5e0f7f4b606acaeac172e6ae0cedef458de64d6",
                 "structural": "dc900177d08de8930c09f7c7ec1df4c231e23d26620181f9eb71fa9379392e22",
-                "type_contract": "8da3fd04202d4981f2a53c0bc886261270ac721ebdc2675c3586d997c03a3e27"
+                "type_contract": "533573b2a19e6200b0c074ce0fefb0108f87b9c1071ad2ae61e87532a87bd5c8"
             },
             "path": "rich\\_win32_console.py"
         },
@@ -872,9 +872,9 @@
         {
             "fingerprints": {
                 "call_graph": "216a03762211a1df71585dc6a362f71369b991215146cc5e8f0980d15f5d622b",
-                "composite": "7e878dfa898f2eae11276403bc01d90c148391b712e6732e5400639f70598d9e",
+                "composite": "e4db4a444d2f3e5642424eef774115a6eb7d1eaca3f8148c800386148487a7b8",
                 "control_flow": "e596aa1b74959e98b4afc283cf3c2f683a43fe4cca82f4a2e2ffc0b04471e308",
-                "data_flow": "81775b0e41b4580b28511a285934c6adbd036e0817c42f4960c749ce97906da5",
+                "data_flow": "4e874c77f747dd38ff7ba946a631e0969e3becb6c361beeab2624c45fab03202",
                 "declaration": "cafbaf42290d71686d1002580674b0746ae529331598b524792f9e4acfcd07c4",
                 "dependency": "f1ade2d0d106908e3658a4a9c6b225a14526048db305a60e3344ba6fa12e8e97",
                 "source": "91717781ce15ac7f5665cbe6f883cd605199fff7de9c848919121363f9de017f",
@@ -886,13 +886,13 @@
         {
             "fingerprints": {
                 "call_graph": "470c03922585c6ccd94f75569b90583ad7b5cb24ba14a97f86dff54f4f4b712d",
-                "composite": "4bd9fb827dbab68d13da2cc3bf6872990372aa9d3712fccee033a8fd995e96e0",
-                "control_flow": "37601fd787ca0f6c75713c2c602b139ba34ba26072fdd2103b4e9e5f4a501ebe",
-                "data_flow": "55cdd06b8f7a9390e618d5d030d73e14f2b10bdf158849457a738ba12bad2f88",
+                "composite": "9153334e711a1643f5bbe11f35ac1dff6d65d7a77d8e3a0de540fcab643d303f",
+                "control_flow": "988b6a8c0df40643bd78f5f453eb08afc05b13665d20751e3c2d718e12131240",
+                "data_flow": "547d0e6db1ea79824cdd0f3fdf9b328c0880298b0e91c6de36e5ae2c236b64c3",
                 "declaration": "81a813a6b820b2b0e63972878ee1ebd51dd4f4a8f644948c65b21692285dcb29",
                 "dependency": "2dd512e2b01898aad4e5b578aa555b5178fb4b5166749fce0e82456b9c0c4e2f",
                 "source": "1b46ac69210b799f7b679463d5788f09819b9efb677a3812d2f508e58654e804",
-                "structural": "5fd74d4c58561c4968e5878edf0e592f151a8708f28f6d20448d8ae988345d23",
+                "structural": "c029bdf3c62b148f7f9b1d1938063c739c31830d07536d399a78c85558f0ff65",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "rich\\_wrap.py"
@@ -914,42 +914,42 @@
         {
             "fingerprints": {
                 "call_graph": "98f24dc7006f2a5d154648e0670c8c43b4a2a89b068b339502819fe6329fecf2",
-                "composite": "e0b448703484ebcf13ff2d5d98448d1b2df9539aeb5451fd55b89aa684a528a0",
+                "composite": "7bb0924bc02ffcb32727e5b2bffa4de5d6b9023ce83dccfa6605c4d5ff88e906",
                 "control_flow": "63fa32558a154b993a6446353c2afafa2890b1829f029c98ee916bdcc6a28555",
                 "data_flow": "68f6bacfe1fb7c1e1e8f53770b97fb8a28d9964de09856e3f4189632f0f3add6",
                 "declaration": "e45474ec28507a21baa92940350d81f7e411e32c34a4ee64a2e3bdf00df2e36c",
                 "dependency": "020a065e0009c682ad456213a71cb74fed0b310a3d20acd1ebaad6b54deb2be0",
                 "source": "d473c29f6607eda1d8b3cc595c9f457555a39bac92a0061b6367d9e144458810",
                 "structural": "9069a2abd519396d6906b7f34c33bc92f7aa9bfb577a21f13b070d4dc102521b",
-                "type_contract": "4a48539332600167496d1fadad52317b79d21c540261552972659358f7fd27ae"
+                "type_contract": "86d7293bd029bb118a3161e00ab1a2dc496102de17db859fbd758a46e3a7136d"
             },
             "path": "rich\\align.py"
         },
         {
             "fingerprints": {
                 "call_graph": "9c104a98b4225df3a0c07bb6846088ae46fd7d2f85d62b0d90731eb50b4ceb80",
-                "composite": "082e44057f7e6390c3bc69b6187959bc9e19e34fd8c327c653c74ffcaaca937f",
+                "composite": "003859c5803debd31c08b080eeb17d41add82fd74a181c6d1121647008132af6",
                 "control_flow": "2e7305519c9f718feaa20a2094184d6cdb5a5e682a21c669872cf67aa99436bb",
                 "data_flow": "15319d664652efcadd7b34e3e58ae973f28ef91217125fa61e6c4d67f03e001e",
                 "declaration": "976598ce0b79be85bbf2c9d64dbc1a76bb0f10e6f37700844871998ac97176bd",
                 "dependency": "8063176f5a0b1a8e688e09b3c6b1b0a5e2cda398b4428197a2991b3babded697",
                 "source": "46b8167f2d0ba621215138be5e3ba411501d78b74fdb87222910beb14f0ee79e",
                 "structural": "b2bab268dea5a4afeb79d0aef7bf192e26fbbec32712262f2d7cc7b120b21cab",
-                "type_contract": "0d26381ffa9811437ac0f6c44c28c9dd9cf0343fa1aa71edebf77c201e774bd1"
+                "type_contract": "67b2258c91aaa473d1410004568d99149a1541baca63cefc15c14ac91995f3fa"
             },
             "path": "rich\\color_triplet.py"
         },
         {
             "fingerprints": {
                 "call_graph": "91fa8f379bddbe7965c4db4e774ef4ac3e78946bfb35632a2dade2220732527f",
-                "composite": "2f226cc31c06f40a24405b65b4c87dbf07af17bf1d290f2eaccf0b003d8f81c8",
+                "composite": "9e80a51b2085003ce3311782bff221ade399a7dddbd4577ad7306cd7515b8495",
                 "control_flow": "3f0a94e61352a58547867a52256e725ea2b582f474739546123f9551e4c7addc",
                 "data_flow": "c8b9c24063fe2b5bfb620cefd2af1f80c1c3fb736c28140ddc24fcd5e4c81b38",
                 "declaration": "bc7eac140bb2efd5f740f12fd9f550f7822cf1cfb9b8778476751448bd558556",
                 "dependency": "eba395774a36cecd5261bae4bbad4bec57c48b76c366d1b7b87991dcec26274f",
                 "source": "0db955edc008e4a23aff2757a1322967b6203ff3059adef0c6c0cb0f1df798a5",
                 "structural": "a533bfa91f2421569f8a52120876feb94f3da41611b380229051d6ebc88c8209",
-                "type_contract": "d3a1e47226d52436e9eabb770b79f8501a172c9ec42441b28e10b3083869ceb6"
+                "type_contract": "605a0c83d217537c404dd57384365c67b8c0e4d07728847c41cc284aa2298e8e"
             },
             "path": "rich\\constrain.py"
         },
@@ -998,23 +998,23 @@
         {
             "fingerprints": {
                 "call_graph": "cbafb8558c4b718012d69ce279b52861d9b5ce19442741ddbf01df43dcca62c3",
-                "composite": "174928acc7258ca839370cdfb3f292b7b628912b2a6d14ee17a42f513edd0a20",
+                "composite": "b9b8a11d4647fc0b808141a517e0c8bae13cc3b1d3b4af893c287023525c48c7",
                 "control_flow": "3bc525e9624da9adda633b3b6b0028af3d712b12420ce25c6ad818669d1c7314",
-                "data_flow": "b719e9cf1ac4e5df9b3931cfcc81d9e003184c457d782851a8e23ee8f0ae2f83",
+                "data_flow": "c5763b7989583931f60cf58add463adb8a74ceaba15c2f85174fc4dc2d30c71b",
                 "declaration": "cfba105d96b1a2d0957290caad32d655c34c9c9abaa5e9b31adc169b58a2768b",
                 "dependency": "5538ed6437de736d2323911f9abbb9ab76b881e8d975cb9be5631be4d8fe47b9",
                 "source": "576fa16e6e860e1cba41f12314d5d074b28b5085c27a31c78c3a6f2e416dfbf5",
                 "structural": "6b3592bd239f833de5716e69f9f0cde85bfcea738f702a3337df65746f6dfad2",
-                "type_contract": "93ed3129225992c1066dd1106087518608099f82145429dd47e79cfcb977035a"
+                "type_contract": "a0a33d9c541c3c7e2cc61b13c78c3621b022c972f585cba9d4d9714bf26efac8"
             },
             "path": "rich\\file_proxy.py"
         },
         {
             "fingerprints": {
                 "call_graph": "68eee90c4580a117286e3f6a3a7aa34d84a9efd7165729bfeda172902b702f8a",
-                "composite": "42da6a2a7e9d9b087772f6a35972e78e8a7a1c4fd601d2d66783e89395bc9e96",
+                "composite": "f9d5269c86c5e30301d0d00dc2a1787fce24afda806209504956761ebe25ed63",
                 "control_flow": "025b6e07f11163a7a23cbfaaf6505939f01a89f426491634ce9b6b9e676ea8bb",
-                "data_flow": "ebf5729047471aeacc1a6741af8e879e191178c3a44b6ef73d0155c732827179",
+                "data_flow": "079c10a782e70373e791047d799aaea0bce4fade7536d06082e7b7416cc4899d",
                 "declaration": "d8e9da4cef7a0dfc5d7734c1b8af37444b774511489fead130563e0ac4bc204a",
                 "dependency": "2f5899aeb5b5489c3777fbb741f103a80088b34d9b9a08e49230fa3a2c427a83",
                 "source": "7d5ae6f357eb78385c3a613b5bb389a6c1c0ca239cba07716f68e3f789c42baa",
@@ -1026,14 +1026,14 @@
         {
             "fingerprints": {
                 "call_graph": "eb4495781b79d120f53033079d3344c13ffca9fb931832f8011066de4a7f9b6e",
-                "composite": "9c467bd5ca1a05bd848fb4e6948c2234452a692ff4648b800e23b89c6a78785c",
+                "composite": "e043623936c6f045d19caa8b988b79e53a2275bdf3a96ce98fcd8ca63338884d",
                 "control_flow": "7c1d9b842372089d3d38ec62c74959a69ccb20f0a745a5129631c7891c77f2c0",
                 "data_flow": "f01e2d207df118a8c7906c43001f217aa17f442a8ab995879419f5edec3b90e9",
                 "declaration": "df1ffc90e516a64a15a986ef7c10cbe122f1c38cfc39e1b179886a12abb7c94e",
                 "dependency": "9fe90ae1d023f356277c71aae3b540fe8e2c520f6f9e41c2a81d91286dd1ee2d",
                 "source": "5104bb88b1461556260e880f4e1fb924a5b544ab415b44ee0bad5eca0a79e3d8",
                 "structural": "1a33576bb035b4eccf089ce75f274373b8bc86b33115cfd9f9672abf92537bcc",
-                "type_contract": "e62d9cd5db44d159e45955fb8e16de8b19253249d78d7075ac0a8c293943f2fa"
+                "type_contract": "9cb62e90618c2b146e7b65f695f3f4deab62bf06b7302b9ab2acf852be642f65"
             },
             "path": "rich\\live_render.py"
         },
@@ -1054,23 +1054,23 @@
         {
             "fingerprints": {
                 "call_graph": "ef840c1f6439dbc07f06ca64de4352f857a30125fb2d84ed4578389151355f95",
-                "composite": "de080623b92c4dd5854618dbafb77c93e1e6b88d3140dd408cf95f777e08688f",
+                "composite": "89b4155b3f6bb67fa5958b7f1e465f5ff0c0e157c47173810d53d41630f3427e",
                 "control_flow": "7d87c43a536082b681444b40b3cd43faca11e6f842dcf8d5f08fdc477a699f0a",
-                "data_flow": "0a32b3b7fae489ca29c410a25ab5cfbb56dd1e1c076bd4819518caa1e5620610",
+                "data_flow": "b73494f7ad706abde0b96339ab731f7ff06138ba7e997cb9d538fc28dfb87b61",
                 "declaration": "614526cc539594c6f91cd4d3d3eae23091f0905713855e4a70f9ee518912b16b",
                 "dependency": "b2e49ca76c4b004e1cd3122c6dadec0f0991956e719f812939b64f8dc2989300",
                 "source": "c99eb321fe9147ce66fa13b6c3a64f261ba557ee2d92d64463b9de7a2563bfb5",
-                "structural": "69136399664d6ce1cd14b2a5da5874b6a61dad0105bf67246154ddcf9bfe2f11",
-                "type_contract": "3b003e399972e21c5c2923be2a42bfbfdbc06166fba324d0d98d99afd315da7d"
+                "structural": "aad0687b735c76ddaab9728eb68a78deed46903ef08fd2e5beb60697391aa955",
+                "type_contract": "7ba1032ecdcee234b60f0024bda9fb6e0a23cdf49b4fc390126355f954199b18"
             },
             "path": "rich\\progress_bar.py"
         },
         {
             "fingerprints": {
                 "call_graph": "203856c5e3c5b5e2f63c060e7e492309f5737d6f464ee35ba7e60e8dfe9f67c0",
-                "composite": "9af29aec16b139c638e30c69ab4d3034f0f3d900e65a29dc5b35d510768f0de4",
+                "composite": "4d5c706ee9a554951f5e3508129803a3c7e6db3c7858dc416345cc7ad494e7c0",
                 "control_flow": "1e86c9c72855919ce0be265cce6deab40d43bee51adea38404037caa014427fb",
-                "data_flow": "7ff1439fe197b8d1dcdb4ac5c8faa38aa09f48614d57fa019d3f7b15d24af6da",
+                "data_flow": "8c1302e99a03cfd5d793cb6acfabc4311cceca8a3fa4871c17fa9c5eddbec765",
                 "declaration": "0729dcc3e345e3b8a84af72f91ca6f9380674c7efafc14fa5b094643c5811557",
                 "dependency": "e863801bb2e9023d5541acd427411b96e3b979842aa8c1c23b54827ad57b47c8",
                 "source": "b1c6f522421ce7381bfa9e22c8d9b578a332f3dce1c0bc73f2a08bf3f900e9dc",
@@ -1110,14 +1110,14 @@
         {
             "fingerprints": {
                 "call_graph": "8e1f230caeb6be391b48690f7a5e932408463bebad1cffa193ad208c0d0c7d1d",
-                "composite": "293a1363229656cd522abce193455fe228921124b1323606f065d6dc95d18309",
+                "composite": "b2a0930acf7eb014f5fb99d967ab0c78fd8273d3b209e34b09594226e4da0a5a",
                 "control_flow": "970d9f0263efcb71200d9d9b00288ee95f901e0542a52000e77f57de9f7c2a86",
                 "data_flow": "157b4360953a2726ea8e619b7ae82916d006c069b8edd1a4062c34607b5811cf",
                 "declaration": "89e21a3b8a9d56867eb490cba19039338218b11cde106e9249a505d9e102693f",
                 "dependency": "84208199df8cc35228397ecbce9679cec7e7abe215e34807429035862fe33d8e",
                 "source": "b1b5f750d4a0248a25b1ffeafd443fad27ce976a61bca558129b32e5cf60e12f",
                 "structural": "4fe268d82153a8237a97a06220b9140525750d9b6d2987c5154d15e226c14145",
-                "type_contract": "2f008079c3acf2017822f1fda35ac9bff7e110ef1e9fb3baf1e3326ead0f96f6"
+                "type_contract": "39506e97fb53ac33e006a0917d3c0966139c9450652c37de132435bdd7ae56b4"
             },
             "path": "rich\\status.py"
         },
@@ -1166,13 +1166,13 @@
         {
             "fingerprints": {
                 "call_graph": "8004e9d2d283d2c97f0fe59cc10d0942504114157792bfa9c8e63eb7cd997fa2",
-                "composite": "c13e1c875f0e414f9d48a3c6ffd12a6e84d08c5a9d909f7ed6fad1a1846ab198",
-                "control_flow": "2a1795a3f7809266a08903044a4ea458116d7960c049bec41c8670c47f88dbca",
-                "data_flow": "8eefaed3e857dcdddb00a0d8f7b35259c4b5ccd269d9abfbbbdaba84ea214c84",
+                "composite": "be97dfd1d8ad85a6543cd69173f24b077521b7453a3415f8b4e3d9287b93e3e5",
+                "control_flow": "b0fdd2bf7ad9654809afd6faa6467050f57bd3df178bb771474ee8a8971d9b5e",
+                "data_flow": "9a67c4ffc0902bc0bd800e78b6555420e8a98d3ddd2a3db93d2016158d055953",
                 "declaration": "304b5c2a8f95cfac52a19c4c20a0bd083537cb71393e84e55f2949734ed35d14",
                 "dependency": "d285eb5e17510077b268a34f1048ad114e6078103d0ca3c2c09fd0a6d8ecae01",
                 "source": "481255dbc4e63f55f6a77f0b66531847a52a386be0492b4805bbf3cd69ea6f6e",
-                "structural": "a1c9d5e68a683b87e44c95dffb14e6d923a6db05484c043ed266604be3118abd",
+                "structural": "3e53407ee1aac2daeb2de9bb8b403f8cd0026e5241259fbc20c0804bc140186d",
                 "type_contract": "0e87a44f3341f685b0481bac3dea083b10e1f1c092b2d541e0b39d80e06bf486"
             },
             "path": "rich\\tree.py"
@@ -1236,13 +1236,13 @@
         {
             "fingerprints": {
                 "call_graph": "2f6e7ae6170190a61a2b092c570007dbb570b3cb03f1d10d243defed288a94fb",
-                "composite": "eae226a8c33ae9cf7707a9cea83cf29acbefdcb5a8729b702b01367e95a1ebb0",
-                "control_flow": "b51b17ad5e2d4bcd35ea871c16e181efada0f5fabf03ac18ac6f0a230bdd5c08",
-                "data_flow": "a967820ce40719e594718564687062cb2aafe9b9dcadd09cfc30fae9feeae424",
+                "composite": "50c9e54d4cf0426dd221b5d8997ae21d5bcff7f3238dc3cee13ad19a205595d8",
+                "control_flow": "d66c9ac20cecbc815b39a63a990e12cb6aa0f3d370f5b37d0114ef63f3026083",
+                "data_flow": "088fff5df4bf482cd6a1fd4849cea6ae58ba801d0ff0b928896e8f6393311c19",
                 "declaration": "8547243d33f1500759af529fa26f10378b89adca39bf02382656197755fe488e",
                 "dependency": "3d79fc4991dd5808fee7b501ece55e8fadb3c9282a40d7afa8856e5690cb1420",
                 "source": "569ef3756865fe4cca6a72390cdfcbee52b5a1032d379baf56afa4f5ed26cf38",
-                "structural": "f058311a057650dfa4b7d4ec5b2f80a5e81cba4d97b5c79918dd84517096732c",
+                "structural": "bf639b114f4a007d49a80474ca3a11f9bbd3a6e57360b19a7114ac247569a762",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "tests\\render.py"
@@ -1320,9 +1320,9 @@
         {
             "fingerprints": {
                 "call_graph": "cd2c485c9ddf28e7d08a144a07162470d6f60b3e419a565bfab902a92621d514",
-                "composite": "ee2e48549bee72cd8751b5dae23fab3fe4232db8dc8e4ccbeddfbca439eec00c",
+                "composite": "0070ad2bdd0375d03dd81ff35df234dc2da2d922820034c9b9c8ccc2ee58fa82",
                 "control_flow": "89525c84b1253ae3f6a5c77604c0f0976278e3ce4eb50a05c66ae8aca0a85944",
-                "data_flow": "f63dd5401a05b4c1eaa1fc6d6c705c945b9e7c34fef7d8dcc73101c3e40a0768",
+                "data_flow": "5822a6582dc892a6b26698431debfa2cc6894f098e4a02c44dc842c0ae158fe1",
                 "declaration": "1a8dc7549035d1eef68a5f8c69f0ec6844f321f1e9c073c03cd3ac3341d3b1f7",
                 "dependency": "ecc2a303492b80faf078be3bdc0b328196601f53ff94617a1833f2e58b413238",
                 "source": "5f036ead924acd4b08c084815d86ad727965b114d41743f0022664c1def636db",
@@ -1460,13 +1460,13 @@
         {
             "fingerprints": {
                 "call_graph": "a35f8f2856e47647aa1afe5cf51d7a7681b76127309bc7e75e487d35388911e7",
-                "composite": "f2590233386a51471a3b07abc69cdb88582e64737ed5e733803655209a4c2cbd",
-                "control_flow": "a30bf4edf71e589e45693fc8c06fd2678ea03e50097521fbbbf268423e77a34b",
+                "composite": "21549ea7db8f8984c9393ed55e64884690357ed71081167a3fc10ed6575c6f9d",
+                "control_flow": "cf74e0b643e96accdfb05e984e3b4d20e547bb68b975bfb1ae69aadff2df261f",
                 "data_flow": "2ec012ef1b04ecb7c8a0ff87fd17329f47576b64cd25292b5492ed62f5fb4af5",
                 "declaration": "7ee5db9ed8bf0d964e09fa1ce1a599aadc717391800b4d6ac40dbda8741bfebc",
                 "dependency": "3e0857d35230e1fcb5d725d32af9663ecd1742a30cc4111f19c56f2a47ed4b15",
                 "source": "fca4bf5144488cde40d888c0ff4029d5aaf4e8694b832db6eb9fdcaa7d6b55f1",
-                "structural": "9189c886aeaeb8004a69de6ab3795534d2b94f798ed223c2cae812968ca811b3",
+                "structural": "365b73ad3e3ed1d755418f0193122666b1a65339f37c9a9c18977fcaa62f5672",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "tests\\test_filesize.py"
@@ -1558,13 +1558,13 @@
         {
             "fingerprints": {
                 "call_graph": "cbee14d2d7710bfc2770871cd50d9cbdeff2b70d9f333cbec047be3b22ce8aa6",
-                "composite": "c5a0b4818bf0b0beddbb531889c160aa3768b8b28e16bf8cf33203f26b6ca061",
-                "control_flow": "d0159e36284a77b4fb52592f28ce7e5620659eaa18a15dd8ce3337636c1cbcf9",
-                "data_flow": "c8128c0337d3315ec25ba9ec0b3042a9e16cd448d6157ea3482ea43da62f00c4",
+                "composite": "61179c06324579db1bf9b4a7005f3e7dc3a606a5b025877de6c2b86fe6d98527",
+                "control_flow": "8b1e93afc3f95932f80cbb6238758a0129d3ee1b2cb730691a384a51def123c1",
+                "data_flow": "5cb8fe83cbb99ff0e82c2bc0b8b922a943bc81445d0954f96046c48096cc8e57",
                 "declaration": "bd5221c7679c95f60225a6c2db271a2e2b6b3723733a12d7bc9b22778e9e4068",
                 "dependency": "151fa925ece7335b2e191b7c0342721aa43c0f2dffda709d038d4d4b97bee4d9",
                 "source": "8e39236e34d3d1a6a1ee053f4ffb115b539e4d6e1a1ebda8913ef1f6e632eb96",
-                "structural": "3c4b620827ac6a431c1ce5c46520e77fec2fee33719abe89d8911d8b0f83732c",
+                "structural": "8bee4f3f32062f76c9e3ae165bc96498d6eb8db3b3e65ac0a05e6b8f9a38202f",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "tests\\test_log.py"
@@ -1572,13 +1572,13 @@
         {
             "fingerprints": {
                 "call_graph": "a5c388f1e64686155e5cf6562c43c1c82a59e0ea0725c512f496c57c30a24cb8",
-                "composite": "8789c64908878751af2b1bd5c92b40b224a86dbfa0885a0aa011f50c5d0b1472",
-                "control_flow": "016fd1ea6a66190ab18158ec303afbefad543ed3a3a768d0ef72191407215450",
-                "data_flow": "4b76f42312329869949e6a40922e66922dc7d461f42eaa7cc009c78ee0788cd5",
+                "composite": "09e27e7cd929715c92b290d5ffa439c2d1c2b2bc0bb1f7f612e975d6ce4e45c5",
+                "control_flow": "9d07832d761dd940320bc8ab9d23b9c690a72ec617d81dae205ec7221642f425",
+                "data_flow": "9bd3ab934eef44b95867db134141a203ea8ac7ef8e219572ddab1748b107d8c4",
                 "declaration": "4087907ebd3edc0893ac592939aae5ef0d9898b34365a28c848db7b0b234db36",
                 "dependency": "e676b765ad8a14a968c8bbaddd6589dd932febf20db8fcb5337eb99bd68011a4",
                 "source": "5778c754c2dc724e023f11dc892c4ee6a3d5e3c0440bf4719d084448c15f67a8",
-                "structural": "e74941cc5d126bd02e5447d19a52a202e3e493cae056b05d4811e52313bc2b6a",
+                "structural": "fc36ad0c6cd13eb97dc805f2219e5a63619f1c8bc7ec73f7c9ba0c980ac704ca",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "tests\\test_markdown.py"
@@ -1586,13 +1586,13 @@
         {
             "fingerprints": {
                 "call_graph": "0eeaabd7d8ba35a2ae35ecbe652f3575663b79bdfca73990089f937dd9c05a94",
-                "composite": "67a9a2a4b4288d095c4fe2cbfdb07f9b137b759e6607751b5cd8ce3ba5be8c69",
-                "control_flow": "5508465bcee555a2cdaabb8879ab23f983d4ae2a49ea41ee58a0ea925cb0061f",
-                "data_flow": "f94487db492417b54d2c0b4852daaceceddd9373b6f2c14456c4c7de68dda75a",
+                "composite": "82fff4e1946c92d0a44586565f8bcf87bac1ad74726d043546ae997331bde6c1",
+                "control_flow": "ffd2779312ddd113c55fe9f78d77cbf6aeec052f512ebc457071cc72011711a9",
+                "data_flow": "229f3df93de7d24bede09857785d8907b856caae8fa14cbe985c2971265bb078",
                 "declaration": "b94d0dc2ffaaa14c6586148f22731d4d48ee32459cf68eba8ddd418eae689edd",
                 "dependency": "83d210429b35b06fde3bc6f8e28b79908965370268fc5cabbff8f41b5e278e4f",
                 "source": "e6829912cc63953b6086b3e2c926f42ac80325052289de86bf14a0f74a6bdbb5",
-                "structural": "fedbe02862b6568632773ae7e86d53f184f3da3d3db59e6852684cfcd380360f",
+                "structural": "9837162766c6aa6d231ff83b05cdc869dcc072fb10125f3c96c2b3dab58610f5",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "tests\\test_markdown_no_hyperlinks.py"
@@ -1600,13 +1600,13 @@
         {
             "fingerprints": {
                 "call_graph": "73f7b8f5d3032f5b21f4eb4dca572f09f7c97830c97d1591c2dcf4327fecb7e2",
-                "composite": "40d653e75c6478649a3d816f2f20b54cdd7b2fd7d6a02911343511426c7e09b1",
-                "control_flow": "0ee6d95cb3ff66544cd3d380b4bc6b43d01a65bdbb1310352774988042761e53",
-                "data_flow": "a67f10fb6151c92da94355b36bcb9697fc4ead9536b7a50ea0f5a895776bbc0a",
+                "composite": "981b43e69546deadb25fe70600947fdfb5c39ab67c4644489964b985d041225d",
+                "control_flow": "0efe0346e18c241a6bca42f76b7ef225692a33781e056a13ab17a27ba8f08fd0",
+                "data_flow": "37303b1adf3944d37ddb6827dbeb132c261bad2678bd3892372d491cde1c9905",
                 "declaration": "3515fb06920be7a7739884e7c275a9069c7626a83b7a1ec5de960ca46fdb21f0",
                 "dependency": "425d1ee4758f5ff9ab5864d54ef5a4126b9ca31d1057277b50eb426b2b22529c",
                 "source": "4e2804454b85609c42bea3fb0a7622858bcded2b17932eb5b39d974e021fe728",
-                "structural": "8d4a5ee4f56df4af031639f9be695866fcb6feebd6cbd7e125a01d6d17a7a523",
+                "structural": "80c08b07f5f4ed9ed3a4a44ddf185fa68c0449cc2c9a5ff34c2f85ec739f6310",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "tests\\test_markup.py"
@@ -1670,9 +1670,9 @@
         {
             "fingerprints": {
                 "call_graph": "b5ab4685616b6e8ac49ed2a38812acfe6b9f197eddea9e201d092165b589f0fd",
-                "composite": "b5753d0e0646cf301665e4e0820497aafd2bd051be454a0e09d33bed17541eb9",
+                "composite": "be644dd685abff17680cbd8d25dd5ae4c429fd1b59732372d0eab49ee214c939",
                 "control_flow": "08b5744383677652b8e3620391c552efb2370443b3467939bf259764476028f6",
-                "data_flow": "5793f29dc57f7c3024a561a326576ee3e92e468a7ef02e698e97fbfbf91e9813",
+                "data_flow": "c13dc49966c5f76d99df9614a7b21a3d33b8ea855ead52d3969cc5352f1b6633",
                 "declaration": "471fc6e8f85279ebcc6ac7073e94d7d04c1a1a3827d1682bb8a88a08c1942036",
                 "dependency": "d851d95b477ce228bfa485d57194baef99b4b52c6744f6192c03adb1afc03e41",
                 "source": "f5c468c3ef3cf870e818ca98905726329171abc5c65c823275316a0e69e610c0",
@@ -1768,13 +1768,13 @@
         {
             "fingerprints": {
                 "call_graph": "c1027b2b1ce87c0c347d36a03c17e9d2ac4de869132178ababfa2030a033c047",
-                "composite": "79595fb2b09e064b025b56fc68356db2973a318b02ebebe2a8d96f6110f3cc23",
-                "control_flow": "3f0d0f08863cf89a6bf5c06ad1709f89bff70a1a554a387430db558787a3d016",
-                "data_flow": "42bbaabcae405aa432d5467cc320e57a8ba5a3daa4e91e9b7b76706cf0317356",
+                "composite": "1708ad761edaf970d65cc9f03fb8814d4c38a13ae5a174d237e9494af4f1f90a",
+                "control_flow": "8b730f8f44fd1fbd6a72facf7a29a14374d123f50e8072494914e74c5cb7cd4f",
+                "data_flow": "c8638e83d095625a55d2c3c73fc1f331455fd63a48ed081a28004bca6114feba",
                 "declaration": "74e92e1f834865eeab7f88343323eaf2f6256fcd65bb16a9bc105d60cf3e1c11",
                 "dependency": "e84febfd4c373ebe34119b9937fbe49bc219e76a38a3304d99cbdd06873003d9",
                 "source": "5db142e21c9c1428b06d4531cfb02e271189a2c01d965a1b84ab1fbf11937ec1",
-                "structural": "e62e25cb9b5cc5efa1b3d2bcbdc16b4118ba81f3d6b1450847cfa84bd76dfefd",
+                "structural": "e4ba30dcf1df9965f1a0fd3e69c118fa0291ba13b38966047fc86ae2434c1f87",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "tests\\test_rule_in_table.py"
@@ -1796,9 +1796,9 @@
         {
             "fingerprints": {
                 "call_graph": "ac04f198b0c871f2809b0220f3cd69251393b5e74896956b0e17e508fbd86cc9",
-                "composite": "8efc5657d19928354ef9d7487ae30cfc062540119280228309cb30ee15888ced",
+                "composite": "c8748ccb897c0e65092561683faa4fe3b5de87497588c3980b4b0150eaafa023",
                 "control_flow": "f69c3499e26b4a575d102decdf893bd39117f5cfb8f62d874fdcafda651bb9e0",
-                "data_flow": "45a32684e78401586ddaae2a0c13fa0f4d0199df8a995ac9755ceb637e5b8d07",
+                "data_flow": "f119399c3871b82a4f58f190c3b1877af28a571ae041fe90423b75d5e935c420",
                 "declaration": "0c89ce198017dbb07bc477dadcca8baa0e366b7cd618c4218875a93af2e5bfb8",
                 "dependency": "6aebff1232d6287dcc33da8d2c3d1add3108a2df6cd79ae6cef5a28a6c07b1d6",
                 "source": "a99f26f7971b4860a97ed653550b40c50c6101040439c3dc59bdffd6a5677e4a",
@@ -1880,13 +1880,13 @@
         {
             "fingerprints": {
                 "call_graph": "6c87e2cd057cfdb56c1e503fe72d0c04b413a32ce74d9200637d217a729e6a0b",
-                "composite": "e2b0a3fd7db5581e5892305b4961c051cd98c52cd9cd5af4efabb6d22a591848",
-                "control_flow": "2d20edf5ee33f63ea1ec2ee3910868d9e881718b1e09bc0541f6edd2ff0aff43",
-                "data_flow": "4797d9fcfe819ddfe4d12560beee4dc1872c93653a08e4e623513469bf3d3d40",
+                "composite": "bf94b2a8f341c34a1e9d604181f16657b55aaf0978ad7d484a55b0499beeda5b",
+                "control_flow": "a0b7e5ca7a51c96c2e9cb9abca2b47a231b494b80e7dbf46efa620535b3006a9",
+                "data_flow": "d8584fb3dcd4225e63196ad9628b445c295a90437d26d2845d0282f5526f6a32",
                 "declaration": "f388cdfe56433945b9a697e3bb3038dbdcddf536566898c74bbfa9bd33ab67f0",
                 "dependency": "2b75243abb3d7177ef84bdd363d8ea91fdae4b84811331d4096239d1ea22e33f",
                 "source": "04d4c7f33817a3e1e49a14e63f057eda597f12d4b7b6734e0eb12dd4c782eeb2",
-                "structural": "8b137c9aae9c2e1ed95f496b6409cbc71f2bf3b2f1ce36612f2f9af39933e5ee",
+                "structural": "e814a2974e4a6ed7948aa82a86ffcde8f3e07f3d95d4ecb2077db41148c2b7fc",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "tests\\test_syntax.py"
@@ -1908,13 +1908,13 @@
         {
             "fingerprints": {
                 "call_graph": "f1ede11b2c35fba31ff675611f9484d09c60248a3937df302e01e48e86785725",
-                "composite": "ba96e11c3d1f6c6aa7d89fa48b7a0224b1ba0d59822e3923d7c1276b3a208572",
-                "control_flow": "1c6f3469579cd177c1694714d059862ee90e1e758499dec0df95ab83e87329bc",
-                "data_flow": "fba7876105536613ccf9fd6ab6caaed95eda79b13481ecc0dc68880bd07b3b02",
+                "composite": "7eb9595c3be183fc154fc3d6836cb8e5ba892899717c821ecb29285276652ea5",
+                "control_flow": "2f96e0db51d6ba1e4465a8b1b7e98c07b303a9344e039326a6faf47d5345b998",
+                "data_flow": "ae6fd26ede808e27a6e479206b25dc88bf6f69be89211f5c84ecbc407b4d63ef",
                 "declaration": "7c37795a173d484617c93c1cceeb5c83dbf974cdbd61ec6b6d3e97565a5bc3b2",
                 "dependency": "1ee1cc92f7e8342421a415ac21933f20ab6945b66b098be7ef175a45e8c94258",
                 "source": "8dd88d268b396412debc617c5533d2c4ae96b3dc62339e79d438ab50722c09e0",
-                "structural": "e16cdd40c3fdafe8f0b9f56e80bd7526c0d7743c5d39d99811d38550a45ec31e",
+                "structural": "db75e97779de99158b436202d8dc3bb6ef971156b4ce148d9debc0fb28c35213",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "tests\\test_traceback.py"
@@ -1990,8 +1990,8 @@
             "path": "tools\\stress_test_pretty.py"
         }
     ],
-    "repository_fingerprint": "b538c3d49fcf2aeb5fa2317a2ea5f7822d65f7f2d0d1879c0cc05dce59aa123c",
-    "version": "0.3.0",
-    "whole_repo_call_graph": "605c50f13677fc5fc3dd23de782ae304b9ea16f9b4d53ed3a46e8bebe48b5cfd",
-    "whole_repo_data_flow": "ff0f5187930879a506575e48a6aa9f4926a0d03a33e1aeb8968213c6bbf4cee5"
+    "repository_fingerprint": "d09ca1312c8c390557c68808acbd3ced2b620fe36bc845ddfbb3e1880ab1c58f",
+    "version": "0.4.0",
+    "whole_repo_call_graph": "35186942a84ca56bc177d9c1f726ffa3bcc36143c7764e8c36d3af37d031970f",
+    "whole_repo_data_flow": "65e74c8087f477b34ae5ea18b83b126073b0941c8c8d997aab0448e1e8aef68b"
 }

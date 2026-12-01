@@ -31,14 +31,14 @@
         },
         {
             "fingerprints": {
-                "call_graph": "6d9323635b66b5dd43c7855c25a83a7626ed026e6e7c445edfe27c22be05c386",
-                "composite": "b90ea7ecd336e2d91400504548f3a8942206e1b22646325d21be2b4aaca13008",
-                "control_flow": "cda5b84e243693b4cdf6422a1db7df0155788f820f98528fdded68394d5c667d",
-                "data_flow": "31718869f1c46dd44b136c03e7e4e9d7ad78327ab55c78795554b96e506201a1",
+                "call_graph": "ced938ae83998890f01afd699de295733f6967148c7d8d71b4ac700ad6db8b35",
+                "composite": "bfd12cacb45d376c88714c336f2442203fe47fb434aefb04f0b9c5d2829c9897",
+                "control_flow": "ae4e4f68968b9b7b03031fc2bbb5bf193368b9a4aa59c7a6944ee4c019ebdbae",
+                "data_flow": "418a075d96c8d81e3a216daf396bdce41028adef962f241477574053b74ef788",
                 "declaration": "4322fd2bc0a137d1375b37b3b2e2b4715b3d3dd7ca9682438d4fea0f8437fad3",
                 "dependency": "3de9114c94f86b7ca7187b4f1a2fefc9f1e7f10856a5a84e6b6ae848c63f9dc5",
                 "source": "ffad0408ba84555d4dfab41d13871c9a6c0ea37314ec1f2291ba6ae13bc7436b",
-                "structural": "d8736a90d95ff85ba2ff98d5643564c6eda17b30b49d6a80e8da233a1c69376a",
+                "structural": "365b22c6a3d55b3cdd7ba18d13c9d74afbd74000124a48ce0b75dcca01cb2cef",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "examples\\basic\\cycle.py"
@@ -74,13 +74,13 @@
         {
             "fingerprints": {
                 "call_graph": "d8ac9ab3c1b6b45814216afda18916e05c960a6062059aa79bb32ebba6c7523a",
-                "composite": "c0bb010a55a398220fbdb8791e6d271e2d286225800f7665c5ea3a4293bbdfa3",
-                "control_flow": "762ad97c91975a6ba7d9dbc905f381d5a83bbe0389b2d9bd03fea856e60f5cee",
-                "data_flow": "7b344abb25aae87219ea94728f3c2bf263d4faf1dc01990ca13e9b46778ddc16",
+                "composite": "cc8f7867f527f3e945e9d407d8ae2bc73ab61e646ca88c9aa80863779a0934e8",
+                "control_flow": "0755f4b1a06a88c53341504e8e3878f72cfadc2a7b08271e825a96a8a41eb4b4",
+                "data_flow": "136235e27ccf176b4e696b87585c39720273a242f2ef707c7e4411205cee5f53",
                 "declaration": "4322fd2bc0a137d1375b37b3b2e2b4715b3d3dd7ca9682438d4fea0f8437fad3",
                 "dependency": "8a88f42174278e9266083f61231be56ca69a11aa1762baf7cc0d1066c56e6ddc",
                 "source": "014ca66eb0b094141d3efdda66804cc324fec614c153d26a839009cba04469f8",
-                "structural": "14e0cae48fda96263e0b3af1ac75f46d5d7456c1f5cccdc98de934290e54666f",
+                "structural": "3f6c9dab542641acc12c194cc50e157b09346cba0c3f2eda1d5f4b2fe42b4794",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "examples\\basic\\test.py"
@@ -88,13 +88,13 @@
         {
             "fingerprints": {
                 "call_graph": "2c24886fab606ebff02d69a7cd47e8f8445d1c581303205eea882f4b10e9ab5c",
-                "composite": "fe919074385ed9e12565befdc82e833344a3aaf9467c1b50b352d1e6c752546b",
-                "control_flow": "e3e3ee9ff1a1d3068a5f70d3fd3dc976b6b22d8f35a08f7a61749a9ae10a3680",
-                "data_flow": "a6cfc722ea2174791a1588cd58de44dc4b1eaa0aac7dadf19b740155fe4bc378",
+                "composite": "1f91d0a074c57aa0f704abeeecdfe8ba4ca101dd8f6c7199520a72ff4cded565",
+                "control_flow": "fafc35c36a38cded4656f898db8d202ef33e3cfde8efd6e3ae99141a1ae25ad5",
+                "data_flow": "f0a0f9f992d6bd174f80dbf0633ab2cc636c140cc57e651b0b47402b14ca00c3",
                 "declaration": "4322fd2bc0a137d1375b37b3b2e2b4715b3d3dd7ca9682438d4fea0f8437fad3",
                 "dependency": "3de9114c94f86b7ca7187b4f1a2fefc9f1e7f10856a5a84e6b6ae848c63f9dc5",
                 "source": "4929b7ae0553925d6e4d3e48e6213c4cba30c6bb375f878d34b9079b194b76a6",
-                "structural": "c53b1f3f28bb490001699510c9aeb0b5bed06e4394fe9facaeace9bafc15a6c6",
+                "structural": "913a10c9f4d85a8aafae7106db7a2b9c8b0c04c16b4a3c4cb6ae9d14ddf5656e",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "examples\\basic\\test_filter_and_linestatements.py"
@@ -102,27 +102,27 @@
         {
             "fingerprints": {
                 "call_graph": "ce65896223c59e89374a6dc630811518f3b6f1fd5b90417fa77a7745331bad3e",
-                "composite": "29dcc2e5d067a430c6fba2ba4be7eb0d4604bb38d91de42e42f1816dc6be97fc",
-                "control_flow": "becea72febe5c28a4746abb93347a7819a34f5af5c4d8664b0a667cd4cf195e1",
-                "data_flow": "b3efadc05bf5d3fe4bfa8b320f5b7dc4b80f6265aa92bfd3aec5f70987976183",
+                "composite": "c0cf9a1219bb54a1f259954b1ce38d1bc75147738c694edb157341d9cef4ca62",
+                "control_flow": "17be30c24a59fda4969cc78f949b4f161883b44d27eada8ac68f9ff4ce847cde",
+                "data_flow": "bb581807c6476050f282aefaae7d8d015ee757d59b861c42b2748938f9344fee",
                 "declaration": "4322fd2bc0a137d1375b37b3b2e2b4715b3d3dd7ca9682438d4fea0f8437fad3",
                 "dependency": "3de9114c94f86b7ca7187b4f1a2fefc9f1e7f10856a5a84e6b6ae848c63f9dc5",
                 "source": "12105746d2c3fe5d8242239ecfdf64aa60f2ab4105851e86e904390157665c71",
-                "structural": "42492b6c1287e20903148ac7788470b65c8f4314fdd42d1a4f63fa8db0be909d",
+                "structural": "8a1af387f977cb21a3c5d618441816001b68998f000b4dbdc0018912d1c4cf46",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "examples\\basic\\test_loop_filter.py"
         },
         {
             "fingerprints": {
-                "call_graph": "cad4db6a6bd6c018b74ff430442d2413e3bba214985f46de0bda6dbeec21c8fd",
-                "composite": "4395525bb27dbb3b8ca18ff9b84d63f4b8eb180bfac0dfc0661ab9c34fb87f62",
-                "control_flow": "fdbdf6b0ae90da0ee31222c64cab84b628bab8b72f22a3a2156d65d46215df91",
-                "data_flow": "0c733c813a9fbfe6c287c3350bd6f6c92726f9b783b71eaf9d3216191e77f180",
+                "call_graph": "97a7834b421b67478813f25856d9e70eb8de928cf627d5b421b72d849fad0b59",
+                "composite": "cb097a75170aae6baca7152ee42921e174cdb56956d32b7e6c73a39e2e746159",
+                "control_flow": "7a25cb9007219a793683bfb0ea771c768f97f62e7f504012289dfaa41db81916",
+                "data_flow": "d6c8dad8e6592b1390b790bae68a76edbf95068707153d4845e19f904d244431",
                 "declaration": "4322fd2bc0a137d1375b37b3b2e2b4715b3d3dd7ca9682438d4fea0f8437fad3",
                 "dependency": "3de9114c94f86b7ca7187b4f1a2fefc9f1e7f10856a5a84e6b6ae848c63f9dc5",
                 "source": "7249e6ab10839edef7ce1dfba49e02b1077084ecebe456437b1677bed949f6eb",
-                "structural": "e023ec2bc0a69445d0d48ae626237eb411f7d47fc0e91b8487b7ea97e5496240",
+                "structural": "7e0ce246034432bd42b8379806322a0744f6f8ddfe39439fe58e45fa4c7655a4",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "examples\\basic\\translate.py"
@@ -144,13 +144,13 @@
         {
             "fingerprints": {
                 "call_graph": "6abe4cb13d48216d7c92d053aece52c094cbe55b612cd5ef3df359e78ccea983",
-                "composite": "8f4c23064185940de266305dc18412b9572b7e4cf27f6b0e30ec1a7b08503b50",
-                "control_flow": "208c73c1e770085f2e6dda85c539a0e53201cb1b5ac024d0709af2bb81b347fa",
-                "data_flow": "6766bdf0b4e5874b25c538fe0a041db93ebec1f7cb7050d4c2df8d51fc73a21a",
+                "composite": "338c9c1ec791d4983375bc05a1a77b5fb2519dbbc847ede1004c6c10fdef33af",
+                "control_flow": "9680281e777a55e7c7f7e2587080093e564e7a9018c66ebe80feb42b33487762",
+                "data_flow": "6c7b8eb3c012c30c69eb02c54d1d75853f9cc0b382da2ad8b5307ac0b1c4668c",
                 "declaration": "4322fd2bc0a137d1375b37b3b2e2b4715b3d3dd7ca9682438d4fea0f8437fad3",
                 "dependency": "2ac4eef7eecce3ff4cda11d4f3e2ca8bd0cace76bf3ae1058999c756ff944529",
                 "source": "8d6297c3dbcb189ef5b559440033fbbf277bc6c1ee1ab7770ced99d4712b5b7a",
-                "structural": "947f1cd95b8f14e581d6531e2ae550f8af790982213cf20ba2b5eab75a5074e5",
+                "structural": "8a21d403e41ad11990ebccbd002e60c3c968f316cebab332780b2de7677c4318",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "src\\jinja2\\_identifier.py"
@@ -158,27 +158,27 @@
         {
             "fingerprints": {
                 "call_graph": "0bac9ace7f285d9e8ee873f1374956eaba4b1517f3373fc0420599cc5438e529",
-                "composite": "a561a03813a6cdfa4f3a2055009c9ba4e5de015d96097dc2385d57f1c5524083",
+                "composite": "b43353fc9394bd4c92247f78004fe70dfcff8eb4dcd6bb5f378c5656fe8ca07e",
                 "control_flow": "04938bb75e614c974813187fd87e2a09f8da2029467640c4a050cc7a219250c8",
                 "data_flow": "8d4e9c493fcb9ec264deddf599fc03e973867e842bebeab7b622d468daf1f250",
                 "declaration": "08308a445f34d3cb64b6c5f105de9a1c792014f3744d09f47d98f7d9d1f1cd9b",
                 "dependency": "f5c63c86dd74eeef3cb899817694b86de837fe946b78b59e4889911895d7f615",
                 "source": "88a1c7bdfa026be4a7d311c0c32cc8efd49af8ae84e38b04a52c5c1513d52dc3",
                 "structural": "3e7a5134585eda3ab7f0581fec23c809367bbb83ec20850a1be1ff982e608f11",
-                "type_contract": "8ff95f5428b038bee870921800b3a79544f968023ed868d7fba2d7f65e14f06a"
+                "type_contract": "216c41417c32d7c3d09ef5342d1993a13fadedffb3b843c06c2e0e8a0fa0e250"
             },
             "path": "src\\jinja2\\bccache.py"
         },
         {
             "fingerprints": {
                 "call_graph": "623dc0fc46a0424837bed4f1c3264a97b593e962434adf0d8a04f7e6b7317d36",
-                "composite": "06033c587a2b51ed98c7845815d52a5aa2066f602ab7016cf59616215ef4e947",
-                "control_flow": "db1d3e153aa36e9027dc0df66617b9b741b53835162ce5aa279d31a8ef27a398",
-                "data_flow": "c926f72df2cf3cdc281836d375c549d20d5d6d171cf631840c13457b6d9a4965",
+                "composite": "64191d8207b7570aedc0526e7de64decff2de3447ca17464f065f6895cc5c906",
+                "control_flow": "5460bff459412b225b90d758dcd9b64bbd68a17d32c410d53c74a982c02d7e7e",
+                "data_flow": "ea09873bec5302693efc7ecf7edbadec78d183a737fffe663b5948dd8f7616fa",
                 "declaration": "4322fd2bc0a137d1375b37b3b2e2b4715b3d3dd7ca9682438d4fea0f8437fad3",
                 "dependency": "48b9b34b851a03302c02d0519a1b741babdbf7e4dbabf93c7a7f1ea7db057e7a",
                 "source": "d49d443db7b1c91445db88f2f25846947e872fb4ef46081121542b7e2ef67f62",
-                "structural": "0ac184a83e5cc4d29fbb4a80b1c229b2f4d4c23c69f51cc407668bb49868c7ed",
+                "structural": "9b4f0846cce15e9b59f79e45cd473624527b8bde4203b57402ffd020f3637859",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "src\\jinja2\\constants.py"
@@ -200,13 +200,13 @@
         {
             "fingerprints": {
                 "call_graph": "a59b31b43854cea52d3a079a2eec94bea9d557b63f63bad5d68b58afd4e4ce1c",
-                "composite": "f8d6a8f3b2accf31c6bdc1d9b862806ec5a4fa9128c0239c2cc0771b694cd03c",
-                "control_flow": "21cb92260e8e69a67bc88514a01b5ad3af5de8ed5628e3771a4056ca1ca93da7",
-                "data_flow": "bcedb88e8a216da37208409cd82440a967d5f25221b53447976ef85655c7cbec",
+                "composite": "553b130ea457739e96443cc6ab92335befa765c175169ee13c6eb400d081ba75",
+                "control_flow": "c08d8f920dc249d31b948fbc3381f7154557b5da32a5b0b5145576c136172445",
+                "data_flow": "ab9055d481fcfb942f5842ca0ff9ee1fefc0d629748e1d9bdc1ccaeea2db4365",
                 "declaration": "adf00a443d1683538ee17b82c8ba4ae2bf704b5aec81af862c18506df413be84",
                 "dependency": "d7fcb106df18f5a766080f04037d76e0dcbe3453a15fd304a0049126b817d439",
                 "source": "fc8c8bd3208b0a9a82c855e5fcc33c996af3776addf15c37ca1b24053ba99d2e",
-                "structural": "cf36e31630c6a8394b13c36a52e8d9f114c78ab37cbc7faf94596945c5150131",
+                "structural": "2929c332e62156a81f34a40e67d2d3f339ae1d9b666b5d500df462dae96cb3bd",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "src\\jinja2\\tests.py"
@@ -214,9 +214,9 @@
         {
             "fingerprints": {
                 "call_graph": "766aab790e27fdd609e7cb6ec99036740699e8f4e814f1e9e3677ed234ddf418",
-                "composite": "41c6435f6a489b6ecfde37d378ed26b2f3e30300bf2bb0ebf4be05745c732208",
+                "composite": "afea7dc0a27af5422b92adbb3304256007bc516e626a09b4d4b9fcb2620e17bb",
                 "control_flow": "67d8517089f287913bd9d85f0492e0b480e45e58af6c7c0385b2cad71c1a4efa",
-                "data_flow": "57a45bd63e34d8229b3d358b807804fd05b0371a86ca689cabd5519fe1c13179",
+                "data_flow": "c0eb0983b7e04edb06514dc8f04dc5f28fb8258929d8645c531850dd0474877b",
                 "declaration": "cb75e19cedc3bca9cf329390a6dae5c1210af10a798235926a54cb67e98d64db",
                 "dependency": "01caf8ea6b0a871cca47e583623eec2ed9678ab11c286f9b205a49780798f6af",
                 "source": "26d43b7afef7f2330a4e65e012fcab70a0f9c4417507fc1cfe331c60ee1a3caa",
@@ -326,9 +326,9 @@
         {
             "fingerprints": {
                 "call_graph": "590f128ce17ed8d2e68d0d4115f0bf9f2795c83876b32980b045d05aa1c51d2f",
-                "composite": "60e4abea0914b09086f768b3c86f80f1c056d0eca09fb302cbf469835a9c5ab5",
+                "composite": "280671ef0b85fa677344a2acd2e398eb7460d841548b4feea55b18b20dc096f2",
                 "control_flow": "f2dbd7ff860aae98d3baf9a722c6d1b8c05c233b6e25b47e468369be9289370d",
-                "data_flow": "e512bcef38939e15ce7bd1e56f54fc3ae6a4db8ea590aad5f0c2359b963d40ed",
+                "data_flow": "2b31c1cf6c5897ff54c6d2d01c8033240c2e53f9ca8335318ad23e90d1e73f18",
                 "declaration": "420590ebee1fd1848129de76545121ed5de903ea7576d48e4af809bdee48de86",
                 "dependency": "09127bf5dc88a7c126ed0af68997b7807139e5c06afa1639848e5f17a0817a4a",
                 "source": "969f8fce3229cd8abd2545b781373d8c7648bd8c6f394cd224ba16c530100a82",
@@ -340,9 +340,9 @@
         {
             "fingerprints": {
                 "call_graph": "77ca922c21574dfc97d4d0761e5548acac75b69153ed27a38dedd482ba9d7bf7",
-                "composite": "bc6e404c5d507b6ff80bb34ec0cc5ab28be27677bce281df0637f26dfe8c15db",
+                "composite": "ea5a79ba5c2087eacec8bea5212eed3f7df6271b550b11066b67c51e46bdb4bc",
                 "control_flow": "f77c3a36367ed8a5a7948c3d505fb154da6e496bba850b633765808dab5f81c5",
-                "data_flow": "c33eb3c2ae75472a1e9ad0f9703785adc07eea01c70edd60307e2525871d3e10",
+                "data_flow": "c8f3984a25074c4ec9bed73c0edcfea6befab50f67c323f6f146efdca5dafa83",
                 "declaration": "ff7ca247a42ec371e9fbe7b36c46185ebc29f2141c7fbfa286d9f0034092cb83",
                 "dependency": "efb34dd2be3c6e4a7b4d466c15b817d615cc1e7eece131a307f9aede30b6c536",
                 "source": "95a55dcf6175a3f3d429acab8e087d355cb485b7e4797a6643e092ea6b08a958",
@@ -352,8 +352,8 @@
             "path": "tests\\test_utils.py"
         }
     ],
-    "repository_fingerprint": "e42d94052565adf72c9a8b50db45f91e509f1c19375d80ce8e4e236f2dbbb69b",
-    "version": "0.3.0",
+    "repository_fingerprint": "4a5080b6390244acbf03e8baf738243ac6e16d0c61573d74955cb2e4d6680116",
+    "version": "0.4.0",
     "whole_repo_call_graph": "5db1aaea50f70fdc512e3a8b9284f55ec8e3ca610916ea48b8f56ec9c39061f4",
     "whole_repo_data_flow": "d544cbe367d050f8b528ff9767ed603b6885d540274e46f913f2cd190744a139"
 }

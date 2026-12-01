@@ -1,6 +1,6 @@
 [Canontra Parse Warning] docs\examples\inline_gettext_extension.py:1:1: Expected ']' but reached EOF
 [Canontra Parse Warning] scripts\generate_identifier_pattern.py:1:1: Unexpected end of input in expression
-[Canontra Parse Warning] src\jinja2\async_utils.py:62:55: Unexpected token in parameter list
+[Canontra Parse Warning] src\jinja2\async_utils.py:62:6: Unexpected token in parameter list
 [Canontra Parse Warning] src\jinja2\compiler.py:13:8: Expected identifier in module name
 [Canontra Parse Warning] src\jinja2\debug.py:131:54: Unexpected token in parameter list
 [Canontra Parse Warning] src\jinja2\environment.py:18:8: Expected identifier in module name

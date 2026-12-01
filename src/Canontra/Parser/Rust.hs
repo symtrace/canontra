@@ -16,15 +16,25 @@ pattern matching, macro calls with lifetime tokens (BUG-08), and visibility modi
 -}
 module Canontra.Parser.Rust
   ( parseRustSource
+  , parseRustByteString
   ) where
 
 import Control.DeepSeq (NFData)
-import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
+import qualified Data.ByteString as BS
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
+import qualified Data.ByteString.Unsafe as BSU
+import Data.Set (Set)
+import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Read as TR
+import Data.Word (Word8)
 import GHC.Generics (Generic)
 
+import Canontra.Canonical.FastScan (ScanResult (..))
+import Canontra.Canonical.SIMDScan (scanSourceSIMD)
 import Canontra.Canonical.Unicode (canonicalizeText)
 import Canontra.IR.Declaration
 import Canontra.IR.Dependency
@@ -34,8 +44,17 @@ import Canontra.Types (ParseError (..))
 
 parseRustSource :: FilePath -> Text -> Either ParseError Program
 parseRustSource filePath input =
-  let cleanInput = canonicalizeText input
-      tokens = tokenizeRust cleanInput
+  parseRustByteString filePath (TE.encodeUtf8 input)
+
+-- | Parse raw Rust UTF-8/ASCII ByteString directly using 256-bit SIMD pre-classification
+-- and zero-copy byte-slice tokenization.
+parseRustByteString :: FilePath -> BS.ByteString -> Either ParseError Program
+parseRustByteString filePath rawBytes =
+  let cleanBS = case scanSourceSIMD rawBytes of
+        PureAsciiUnix      -> rawBytes
+        ContainsCRLF       -> BS.filter (/= 0x0D) rawBytes
+        RequiresUnicodeNFC -> TE.encodeUtf8 (canonicalizeText (TE.decodeUtf8Lenient rawBytes))
+      tokens = tokenizeRustBS cleanBS
   in case parseRustTopLevel filePath tokens of
       Left err -> Left err
       Right (decls, imps, stmts) ->
@@ -52,91 +71,184 @@ data RustToken
   deriving stock (Eq, Show, Generic)
   deriving anyclass (NFData)
 
-tokenizeRust :: Text -> [RustToken]
-tokenizeRust text = go text
+{-# INLINE sliceText #-}
+sliceText :: BS.ByteString -> Int -> Int -> Text
+sliceText bs start len = TE.decodeUtf8Lenient (BS.take len (BS.drop start bs))
+
+{-# INLINE isSpaceW8 #-}
+isSpaceW8 :: Word8 -> Bool
+isSpaceW8 w = w == 0x20 || w == 0x0A || w == 0x0D || w == 0x09 || w == 0x0C || w == 0x0B
+
+{-# INLINE isDigitW8 #-}
+isDigitW8 :: Word8 -> Bool
+isDigitW8 w = w >= 0x30 && w <= 0x39
+
+{-# INLINE isIdentStartW8 #-}
+isIdentStartW8 :: Word8 -> Bool
+isIdentStartW8 w =
+  (w >= 0x61 && w <= 0x7A)
+    || (w >= 0x41 && w <= 0x5A)
+    || w == 0x5F
+    || w >= 0x80
+
+{-# INLINE isIdentContW8 #-}
+isIdentContW8 :: Word8 -> Bool
+isIdentContW8 w = isIdentStartW8 w || isDigitW8 w
+
+{-# INLINE isSingleSymW8 #-}
+isSingleSymW8 :: Word8 -> Bool
+isSingleSymW8 w = case w of
+  0x7B -> True -- {
+  0x7D -> True -- }
+  0x28 -> True -- (
+  0x29 -> True -- )
+  0x5B -> True -- [
+  0x5D -> True -- ]
+  0x3B -> True -- ;
+  0x2C -> True -- ,
+  0x3F -> True -- ?
+  0x2E -> True -- .
+  0x7E -> True -- ~
+  _    -> False
+
+{-# INLINE isMultiSymW8 #-}
+isMultiSymW8 :: Word8 -> Bool
+isMultiSymW8 w = case w of
+  0x3D -> True -- =
+  0x2B -> True -- +
+  0x2D -> True -- -
+  0x2A -> True -- *
+  0x2F -> True -- /
+  0x25 -> True -- %
+  0x26 -> True -- &
+  0x7C -> True -- |
+  0x5E -> True -- ^
+  0x21 -> True -- !
+  0x3C -> True -- <
+  0x3E -> True -- >
+  0x3A -> True -- :
+  _    -> False
+
+tokenizeRustBS :: BS.ByteString -> [RustToken]
+tokenizeRustBS !bs = go 0
   where
-    go t | T.null t = []
-    go t =
-      let c = T.head t
-          cs = T.tail t
-      in case c of
-        _ | isSpace c -> go (T.dropWhile isSpace t)
-        '/' | T.isPrefixOf "/" cs ->
-            go (T.drop 1 (T.dropWhile (/= '\n') cs))
-        '/' | T.isPrefixOf "*" cs ->
-            skipBlockComment (T.drop 1 cs)
-        '"' ->
-            let (s, rest) = parseQuotedString '"' cs
-            in TokStr s : go rest
-        '\'' ->
-            case T.uncons cs of
-              Just (x, xs) | (isAlpha x || x == '_') && not (T.isPrefixOf "'" xs) ->
-                let (lifetimeIdent, rest) = T.span (\ch -> isAlphaNum ch || ch == '_') cs
-                in TokIdent ("'" <> lifetimeIdent) : go rest
-              Just (x, xs) | T.isPrefixOf "'" xs ->
-                TokStr (T.singleton x) : go (T.drop 1 xs)
-              Just ('\\', xs) ->
-                case T.uncons xs of
-                  Just (escChar, afterEsc) | T.isPrefixOf "'" afterEsc ->
-                    TokStr (T.singleton escChar) : go (T.drop 1 afterEsc)
-                  _ -> TokSymbol "'" : go cs
-              _ ->
-                TokSymbol "'" : go cs
-        _ | T.isPrefixOf "r#" t ->
-            let (ident, rest) = T.span (\x -> isAlphaNum x || x == '_') (T.drop 2 t)
-            in TokIdent ident : go rest
-        _ | isAlpha c || c == '_' ->
-            let (ident, rest) = T.span (\x -> isAlphaNum x || x == '_') t
-            in (if isRustKeyword ident then TokKw ident else TokIdent ident) : go rest
-        _ | isDigit c ->
-            let (numStr, rest) = T.span (\x -> isDigit x || x == '.' || x == 'e' || x == 'E') t
-            in if '.' `elem` T.unpack numStr
-               then case TR.double numStr of
-                      Right (d, _) -> TokFloat d : go rest
-                      Left _       -> TokFloat 0.0 : go rest
-               else case TR.decimal numStr of
-                      Right (n, _) -> TokNum n : go rest
-                      Left _       -> TokNum 0 : go rest
-        _ | c `elem` ("{}()[];,?:.~" :: String) ->
-            TokSymbol (T.singleton c) : go cs
-        _ | c `elem` ("=+-*/%&|^!<>:" :: String) ->
-            let (sym, rest) = T.span (`elem` ("=+-*/%&|^!<>:" :: String)) t
-            in TokSymbol sym : go rest
-        _ -> go cs
+    !len = BS.length bs
+    {-# INLINE at #-}
+    at !i = BSU.unsafeIndex bs i
 
-    skipBlockComment t | T.null t = []
-    skipBlockComment t
-      | T.isPrefixOf "*/" t = go (T.drop 2 t)
-      | otherwise = skipBlockComment (T.tail t)
+    go !i
+      | i >= len = []
+      | otherwise =
+          let !w = at i
+          in case w of
+            _ | isSpaceW8 w -> go (skipSpaces (i + 1))
+            0x2F | i + 1 < len && at (i + 1) == 0x2F -> -- //
+                go (skipLineComment (i + 2))
+            0x2F | i + 1 < len && at (i + 1) == 0x2A -> -- /*
+                go (skipBlockComment (i + 2))
+            0x22 -> -- '"'
+                let !(s, nextIdx) = scanEscapedString 0x22 (i + 1)
+                in TokStr s : go nextIdx
+            0x27 -> -- '\'' (lifetime or char literal)
+                if i + 3 < len && at (i + 1) == 0x5C && at (i + 3) == 0x27
+                  then TokStr (sliceText bs (i + 2) 1) : go (i + 4)
+                  else if i + 1 < len && isIdentStartW8 (at (i + 1)) && (i + 2 >= len || at (i + 2) /= 0x27)
+                    then
+                      let !end = scanWhile isIdentContW8 (i + 2)
+                      in TokIdent (sliceText bs i (end - i)) : go end
+                    else if i + 2 < len && at (i + 2) == 0x27
+                      then TokStr (sliceText bs (i + 1) 1) : go (i + 3)
+                      else TokSymbol "'" : go (i + 1)
+            0x72 | i + 1 < len && at (i + 1) == 0x23 -> -- r#ident
+                let !end = scanWhile isIdentContW8 (i + 2)
+                in TokIdent (sliceText bs (i + 2) (end - i - 2)) : go end
+            _ | isIdentStartW8 w ->
+                let !end = scanWhile isIdentContW8 (i + 1)
+                    !ident = sliceText bs i (end - i)
+                    !tok = if isRustKeyword ident then TokKw ident else TokIdent ident
+                in tok : go end
+            _ | isDigitW8 w ->
+                let !(end, hasDot) = scanNumber (i + 1) False
+                    !numText = sliceText bs i (end - i)
+                    !tok = if hasDot
+                      then case TR.double numText of
+                             Right (d, _) -> TokFloat d
+                             Left _       -> TokFloat 0.0
+                      else case TR.decimal numText of
+                             Right (n, _) -> TokNum n
+                             Left _       -> TokNum 0
+                in tok : go end
+            _ | isSingleSymW8 w ->
+                TokSymbol (sliceText bs i 1) : go (i + 1)
+            _ | isMultiSymW8 w ->
+                let !end = scanWhile isMultiSymW8 (i + 1)
+                in TokSymbol (sliceText bs i (end - i)) : go end
+            _ -> go (i + 1)
 
-    parseQuotedString q t =
-      let (body, rest) = parseQuotedBody q t ""
-      in (body, rest)
+    skipSpaces !k
+      | k < len && isSpaceW8 (at k) = skipSpaces (k + 1)
+      | otherwise = k
 
-    parseQuotedBody _ t acc | T.null t = (acc, "")
-    parseQuotedBody q t acc =
-      let c = T.head t
-          cs = T.tail t
-      in if c == q
-         then (acc, cs)
-         else if c == '\\' && not (T.null cs)
-              then let esc = case T.head cs of
-                         'n' -> '\n'
-                         't' -> '\t'
-                         'r' -> '\r'
-                         '\\' -> '\\'
-                         '\'' -> '\''
-                         '"' -> '"'
-                         other -> other
-                   in parseQuotedBody q (T.tail cs) (acc `T.snoc` esc)
-              else parseQuotedBody q cs (acc `T.snoc` c)
+    skipLineComment !k
+      | k < len && at k /= 0x0A = skipLineComment (k + 1)
+      | k < len = k + 1
+      | otherwise = len
 
-isRustKeyword :: Text -> Bool
-isRustKeyword kw = kw `elem`
+    skipBlockComment !k
+      | k + 1 < len && at k == 0x2A && at (k + 1) == 0x2F = k + 2
+      | k < len = skipBlockComment (k + 1)
+      | otherwise = len
+
+    scanWhile p !k
+      | k < len && p (at k) = scanWhile p (k + 1)
+      | otherwise = k
+
+    scanNumber !k !hasDot
+      | k >= len = (k, hasDot)
+      | otherwise =
+          let !b = at k
+          in if isDigitW8 b || b == 0x65 || b == 0x45
+               then scanNumber (k + 1) hasDot
+               else if b == 0x2E
+                 then scanNumber (k + 1) True
+                 else (k, hasDot)
+
+    scanEscapedString !q !start = fastLoop start
+      where
+        fastLoop !k
+          | k >= len = (sliceText bs start (len - start), len)
+          | otherwise =
+              let !b = at k
+              in if b == q
+                   then (sliceText bs start (k - start), k + 1)
+                   else if b == 0x5C
+                     then slowLoop k (BB.byteString (BS.take (k - start) (BS.drop start bs)))
+                     else fastLoop (k + 1)
+
+        slowLoop !k !acc
+          | k >= len = (TE.decodeUtf8Lenient (BL.toStrict (BB.toLazyByteString acc)), len)
+          | otherwise =
+              let !b = at k
+              in if b == q
+                   then (TE.decodeUtf8Lenient (BL.toStrict (BB.toLazyByteString acc)), k + 1)
+                   else if b == 0x5C && k + 1 < len
+                     then let !escByte = case at (k + 1) of
+                                0x6E -> 0x0A
+                                0x74 -> 0x09
+                                0x72 -> 0x0D
+                                other -> other
+                          in slowLoop (k + 2) (acc <> BB.word8 escByte)
+                     else slowLoop (k + 1) (acc <> BB.word8 b)
+
+rustKeywordSet :: Set Text
+rustKeywordSet = Set.fromList
   [ "fn", "struct", "enum", "trait", "impl", "for", "type", "mod", "use", "pub", "crate"
   , "let", "mut", "const", "static", "if", "else", "match", "loop", "while", "return"
   , "async", "await", "self", "Self", "where", "break", "continue"
   ]
+
+isRustKeyword :: Text -> Bool
+isRustKeyword kw = Set.member kw rustKeywordSet
 
 parseRustTopLevel :: FilePath -> [RustToken] -> Either ParseError ([Declaration], [ImportDecl], [Stmt])
 parseRustTopLevel _ tokens =
@@ -146,12 +258,12 @@ parseRustTopLevel _ tokens =
 extractRustDeclsAndStmts :: [RustToken] -> ([Declaration], [ImportDecl], [Stmt])
 extractRustDeclsAndStmts [] = ([], [], [])
 extractRustDeclsAndStmts tokens = case tokens of
-  -- use path::to::item;
+  -- use path::to::item; (including pub use / braced use trees / ::*)
   TokKw "use" : rest ->
-    let (pathToks, afterSemi) = span (\tok -> tok /= TokSymbol ";") rest
-        path = T.concat [p | TokIdent p <- pathToks]
-        imp = ImportModule path Nothing
-        (d, i, s) = extractRustDeclsAndStmts (if null afterSemi then [] else tail afterSemi)
+    let (useToks, afterSemi) = span (\tok -> tok /= TokSymbol ";") rest
+        imp = parseRustUseTree useToks
+        remToks = if null afterSemi then [] else tail afterSemi
+        (d, i, s) = extractRustDeclsAndStmts remToks
     in (d, imp : i, s)
 
   -- pub ...
@@ -293,7 +405,7 @@ extractRustParams (TokSymbol "&" : TokKw "mut" : TokKw "self" : rest) =
   Parameter "&mut self" ParamPositional Nothing Nothing : extractRustParams (dropWhile (\t -> t == TokSymbol ",") rest)
 extractRustParams (TokIdent pName : TokSymbol ":" : rest) =
   let (tyToks, afterTy) = span (\t -> t /= TokSymbol "," && t /= TokSymbol ")") rest
-      tyStr = if null tyToks then Nothing else Just (T.concat [tokenText t | t <- tyToks])
+      tyStr = if null tyToks then Nothing else Just (T.strip (T.concat [typeTokenText t | t <- tyToks]))
       remToks = dropWhile (\t -> t == TokSymbol ",") afterTy
   in Parameter pName ParamPositional Nothing tyStr : extractRustParams remToks
 extractRustParams (TokIdent pName : rest) =
@@ -303,7 +415,7 @@ extractRustParams (_:rest) = extractRustParams rest
 parseRustReturnType :: [RustToken] -> (Maybe Text, [RustToken])
 parseRustReturnType (TokSymbol "->" : rest) =
   let (tyToks, afterTy) = span (\t -> t /= TokSymbol "{" && t /= TokKw "where" && t /= TokSymbol ";") rest
-      tyStr = if null tyToks then Nothing else Just (T.concat [tokenText t | t <- tyToks])
+      tyStr = if null tyToks then Nothing else Just (T.strip (T.concat [typeTokenText t | t <- tyToks]))
   in (tyStr, afterTy)
 parseRustReturnType tokens = (Nothing, tokens)
 
@@ -312,10 +424,14 @@ parseRustFields [] = []
 parseRustFields (TokKw "pub" : rest) = parseRustFields rest
 parseRustFields (TokIdent fName : TokSymbol ":" : rest) =
   let (tyToks, afterTy) = span (\t -> t /= TokSymbol "," && t /= TokSymbol "}") rest
-      tyStr = if null tyToks then Nothing else Just (T.concat [tokenText t | t <- tyToks])
+      tyStr = if null tyToks then Nothing else Just (T.strip (T.concat [typeTokenText t | t <- tyToks]))
       remToks = dropWhile (\t -> t == TokSymbol ",") afterTy
   in (fName, tyStr) : parseRustFields remToks
 parseRustFields (_:rest) = parseRustFields rest
+
+typeTokenText :: RustToken -> Text
+typeTokenText (TokKw "mut") = "mut "
+typeTokenText t             = tokenText t
 
 parseRustMethods :: [RustToken] -> [Function]
 parseRustMethods [] = []
@@ -374,15 +490,15 @@ parseRustSingleStmt (TokKw "let" : rest) =
          in case afterType of
               TokSymbol "=" : exprToks ->
                 let (expr, afterExpr) = parseRustSimpleExpr exprToks
-                in (Just (StmtAssign [ExprId name] expr), afterExpr)
+                in (Just (StmtAnnAssign (ExprId name) (ExprId "let") (Just expr)), afterExpr)
               _ ->
                 let nextToks = dropWhile (\t -> t == TokSymbol ";") afterType
-                in (Just (StmtAssign [ExprId name] (ExprId "()")), nextToks)
+                in (Just (StmtAnnAssign (ExprId name) (ExprId "let") (Just (ExprId "()"))), nextToks)
        TokIdent name : TokSymbol "=" : exprToks ->
          let (expr, afterExpr) = parseRustSimpleExpr exprToks
-         in (Just (StmtAssign [ExprId name] expr), afterExpr)
+         in (Just (StmtAnnAssign (ExprId name) (ExprId "let") (Just expr)), afterExpr)
        TokIdent name : TokSymbol ";" : afterSemi ->
-         (Just (StmtAssign [ExprId name] (ExprId "()")), afterSemi)
+         (Just (StmtAnnAssign (ExprId name) (ExprId "let") (Just (ExprId "()"))), afterSemi)
        _ -> (Nothing, rest)
 parseRustSingleStmt (TokIdent name : TokSymbol "!" : rest) =
   let (macroExpr, afterMacro) = parseRustSimpleExpr (TokIdent name : TokSymbol "!" : rest)
@@ -391,39 +507,38 @@ parseRustSingleStmt (TokIdent name : TokSymbol "=" : rest) =
   let (expr, afterExpr) = parseRustSimpleExpr rest
   in (Just (StmtAssign [ExprId name] expr), afterExpr)
 parseRustSingleStmt (TokIdent name : TokSymbol "(" : rest) =
-  let afterParen = dropWhile (\t -> t /= TokSymbol ")") rest
-      nextToks = dropWhile (\t -> t == TokSymbol ";") (if null afterParen then [] else tail afterParen)
-  in (Just (StmtExpr (ExprCall (ExprId name) [] [])), nextToks)
+  let (expr, afterExpr) = parseRustSimpleExpr (TokIdent name : TokSymbol "(" : rest)
+  in (Just (StmtExpr expr), afterExpr)
 parseRustSingleStmt (_:rest) = (Nothing, rest)
 
 parseRustSimpleExpr :: [RustToken] -> (Expr, [RustToken])
 parseRustSimpleExpr (TokSymbol ";" : rest) = (ExprLit LitNone, rest)
-parseRustSimpleExpr (TokIdent name : TokSymbol "!" : TokSymbol openB : rest)
-  | openB `elem` ["(", "[", "{"] =
-      let closeB = case openB of "(" -> ")"; "[" -> "]"; _ -> "}"
-          (bodyToks, afterClose) = extractBalancedDelim openB closeB rest
-          nextToks = dropWhile (\t -> t == TokSymbol ";") afterClose
-          macroArgs = if null bodyToks then [] else [ExprId (T.concat [tokenText t | t <- bodyToks])]
-      in (ExprMacroCall name macroArgs, nextToks)
-parseRustSimpleExpr (TokIdent name : TokSymbol "(" : rest) =
-  let afterParen = dropWhile (\t -> t /= TokSymbol ")") rest
-      nextToks = dropWhile (\t -> t == TokSymbol ";") (if null afterParen then [] else tail afterParen)
-  in (ExprCall (ExprId name) [] [], nextToks)
-parseRustSimpleExpr (TokNum n : rest) =
-  let nextToks = dropWhile (\t -> t == TokSymbol ";") rest
-  in (ExprLit (LitInt n), nextToks)
-parseRustSimpleExpr (TokFloat f : rest) =
-  let nextToks = dropWhile (\t -> t == TokSymbol ";") rest
-  in (ExprLit (LitFloat f), nextToks)
-parseRustSimpleExpr (TokStr s : rest) =
-  let nextToks = dropWhile (\t -> t == TokSymbol ";") rest
-  in (ExprLit (LitString s), nextToks)
-parseRustSimpleExpr (TokIdent name : rest) =
-  let nextToks = dropWhile (\t -> t == TokSymbol ";") rest
-  in (ExprId name, nextToks)
 parseRustSimpleExpr tokens =
-  let after = dropWhile (\t -> t /= TokSymbol ";") tokens
-  in (ExprLit LitNone, if null after then [] else tail after)
+  let (primary, afterPrimary) = parseRustPrimary tokens
+  in applyPostfixOps primary afterPrimary
+  where
+    applyPostfixOps !expr (TokSymbol "?" : rest) =
+      applyPostfixOps (ExprTryOp expr) rest
+    applyPostfixOps !expr rest =
+      (expr, dropWhile (\t -> t == TokSymbol ";") rest)
+
+    parseRustPrimary (TokIdent name : TokSymbol "!" : TokSymbol openB : rest)
+      | openB `elem` ["(", "[", "{"] =
+          let closeB = case openB of "(" -> ")"; "[" -> "]"; _ -> "}"
+              (bodyToks, afterClose) = extractBalancedDelim openB closeB rest
+              macroArgs = if null bodyToks then [] else [ExprId (T.concat [tokenText t | t <- bodyToks])]
+          in (ExprMacroCall name macroArgs, afterClose)
+    parseRustPrimary (TokIdent name : TokSymbol "(" : rest) =
+      let afterParen = dropWhile (\t -> t /= TokSymbol ")") rest
+          nextToks = if null afterParen then [] else tail afterParen
+      in (ExprCall (ExprId name) [] [], nextToks)
+    parseRustPrimary (TokNum n : rest) = (ExprLit (LitInt n), rest)
+    parseRustPrimary (TokFloat f : rest) = (ExprLit (LitFloat f), rest)
+    parseRustPrimary (TokStr s : rest) = (ExprLit (LitString s), rest)
+    parseRustPrimary (TokIdent name : rest) = (ExprId name, rest)
+    parseRustPrimary toks =
+      let after = dropWhile (\t -> t /= TokSymbol ";") toks
+      in (ExprLit LitNone, if null after then [] else tail after)
 
 extractBalancedDelim :: Text -> Text -> [RustToken] -> ([RustToken], [RustToken])
 extractBalancedDelim openB closeB tokens = go (1 :: Int) [] tokens
@@ -445,3 +560,39 @@ tokenText (TokSymbol t) = t
 tokenText (TokStr t)    = "\"" <> t <> "\""
 tokenText (TokNum n)    = T.pack (show n)
 tokenText (TokFloat f)  = T.pack (show f)
+
+-- | Parse Rust @use@ path/tree into normalized 'ImportDecl' preserving module hierarchy,
+-- braced symbol lists (@use a::b::{x, y as z}@), and wildcard re-exports (@use a::b::*@).
+parseRustUseTree :: [RustToken] -> ImportDecl
+parseRustUseTree toks =
+  let (prefixToks, bracePart) = span (\t -> t /= TokSymbol "{") toks
+      segNames = [p | t <- prefixToks, Just p <- [extractSeg t]]
+      cleanSegs = filter (\s -> s /= "crate" && s /= "self" && s /= "super") segNames
+  in case bracePart of
+       TokSymbol "{" : inner ->
+         let (bToks, _) = span (\t -> t /= TokSymbol "}") inner
+             modPath = T.intercalate "." cleanSegs
+             syms = parseRustUseBraced bToks
+         in ImportFrom modPath (ImportSymbols syms)
+       _ -> case reverse cleanSegs of
+         ("*" : revParent) | not (null revParent) ->
+           ImportFrom (T.intercalate "." (reverse revParent)) ImportAll
+         (lastSeg : revParent) | not (null revParent) ->
+           ImportFrom (T.intercalate "." (reverse revParent)) (ImportSymbols [(lastSeg, Nothing)])
+         _ ->
+           ImportModule (T.intercalate "." cleanSegs) Nothing
+  where
+    extractSeg (TokIdent p)  = Just p
+    extractSeg (TokKw "self") = Just "self"
+    extractSeg (TokKw "crate") = Just "crate"
+    extractSeg (TokKw "super") = Just "super"
+    extractSeg (TokSymbol "*") = Just "*"
+    extractSeg _             = Nothing
+
+    parseRustUseBraced [] = []
+    parseRustUseBraced (TokIdent orig : TokKw "as" : TokIdent alias : r) =
+      (orig, Just alias) : parseRustUseBraced (dropWhile (\t -> t == TokSymbol ",") r)
+    parseRustUseBraced (TokIdent orig : r) =
+      (orig, Nothing) : parseRustUseBraced (dropWhile (\t -> t == TokSymbol ",") r)
+    parseRustUseBraced (_ : r) =
+      parseRustUseBraced r

@@ -1,0 +1,111 @@
+name: Lint & Deterministic PR Review
+
+on:
+  pull_request:
+    branches: [ main, master ]
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+# Strict least-privilege global permissions (elevated only per job where needed)
+permissions:
+  contents: read
+
+jobs:
+  hlint-review:
+    name: Haskell Linter (HLint + reviewdog)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup HLint (Pre-Built Binary)
+        uses: haskell-actions/hlint-setup@v2
+
+      - name: Setup reviewdog
+        uses: reviewdog/action-setup@v1
+        with:
+          reviewdog_version: latest
+
+      - name: Run HLint with Inline PR Review Annotations
+        env:
+          REVIEWDOG_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          set -o pipefail
+          # Fork PRs receive a read-only GITHUB_TOKEN, so fall back cleanly from
+          # github-pr-review to local to avoid 403 errors.
+          REPORTER="local"
+          if [[ "${EVENT_NAME}" == "pull_request" ]]; then
+            if [[ "${PR_HEAD_REPO}" == "${BASE_REPO}" ]]; then
+              REPORTER="github-pr-review"
+            fi
+          fi
+
+          # Run HLint across all Haskell source trees and emit structured diagnostics
+          hlint --hint=.hlint.yaml src app bench test > hlint.out || HLintStatus=$?
+          cat hlint.out
+
+          # Post inline PR review comments on changed diff context via reviewdog
+          reviewdog \
+            -name="hlint" \
+            -efm="%f:%l:%c: %t%*[^:]: %m" \
+            -efm="%f:(%l,%c)-(%*[^)]): %t%*[^:]: %m" \
+            -reporter="${REPORTER}" \
+            -filter-mode=diff_context \
+            -fail-level=error \
+            < hlint.out
+
+          # Fail CI strictly on HLint Error-level rules (e.g. foldl, nub, callCommand)
+          if grep -qE '^[^[:space:]].*:[0-9]+.*: Error:' hlint.out; then
+            echo "::error::HLint reported Error-level violations (see log above)."
+            exit 1
+          fi
+
+  scripts-and-workflows:
+    name: ShellCheck & Actionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Run ShellCheck on POSIX Installer
+        run: |
+          shellcheck --severity=warning install.sh
+
+      - name: Run actionlint on GitHub Actions Workflows
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash | bash -s -- latest /tmp
+          /tmp/actionlint -color
+
+  cabal-check:
+    name: Cabal Package & Hackage Metadata Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Cabal
+        uses: haskell-actions/setup@v2
+        with:
+          ghc-version: '9.6.6'
+          enable-cabal: true
+
+      - name: Validate canontra.cabal
+        run: cabal check

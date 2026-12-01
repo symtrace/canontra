@@ -24,11 +24,15 @@ module Canontra.Analysis.DFG
   , updateStack
   , pushScope
   , popScope
+  , mergeBranchDefs
+  , mergeMultiBranchDefs
+  , collectModifiedVars
+  , computeLoopPhiVars
   ) where
 
 import Control.DeepSeq (NFData)
 import Data.Aeson (FromJSON, ToJSON)
-import Data.List (sortBy)
+import Data.List (foldl', sortBy)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
@@ -42,6 +46,29 @@ import Canontra.IR.Declaration
 import Canontra.IR.Expression
 import Canontra.IR.Program
 import Canontra.Normalize.Alpha (canonicalizeAlphaProgram)
+
+-- | Difference list for O(1) append without quadratic list concatenation.
+type DList a = [a] -> [a]
+
+{-# INLINE dlEmpty #-}
+dlEmpty :: DList a
+dlEmpty = id
+
+{-# INLINE dlSingleton #-}
+dlSingleton :: a -> DList a
+dlSingleton x = (x :)
+
+{-# INLINE dlFromList #-}
+dlFromList :: [a] -> DList a
+dlFromList xs = (xs ++)
+
+{-# INLINE dlAppend #-}
+dlAppend :: DList a -> DList a -> DList a
+dlAppend = (.)
+
+{-# INLINE dlToList #-}
+dlToList :: DList a -> [a]
+dlToList dl = dl []
 
 type NodeId = Int
 
@@ -138,13 +165,14 @@ buildFunctionDFG fnName params stmts =
 
 setupParams :: [Parameter] -> NodeId -> ([DFGNode], Map Text NodeId, NodeId)
 setupParams params startId =
-  foldl step ([], Map.empty, startId) (zip [0..] params)
+  let (nodesDL, defs, nextId) = foldl' step (dlEmpty, Map.empty, startId) (zip [0..] params)
+  in (dlToList nodesDL, defs, nextId)
   where
     step (nodes, defs, curId) (idx, p) =
       let pName = paramName p
           node = DFGNode curId (DefParam idx) (Just (ExprId pName))
           newDefs = Map.insert pName curId defs
-      in (nodes ++ [node], newDefs, curId + 1)
+      in (nodes `dlAppend` dlSingleton node, newDefs, curId + 1)
 
 processStmts :: Map Text NodeId -> [Stmt] -> NodeId -> ([DFGNode], [DFGEdge], NodeId)
 processStmts activeDefs stmts startId =
@@ -153,36 +181,49 @@ processStmts activeDefs stmts startId =
 
 processStmtsWithStack :: ScopeStack -> [Stmt] -> NodeId -> ([DFGNode], [DFGEdge], ScopeStack, NodeId)
 processStmtsWithStack initialStack stmts startId =
-  foldl step ([], [], initialStack, startId) stmts
+  let (nodesDL, edgesDL, finalStack, nextId) = foldl' step (dlEmpty, dlEmpty, initialStack, startId) stmts
+  in (dlToList nodesDL, dlToList edgesDL, finalStack, nextId)
   where
+    mkDefNodes :: Maybe Expr -> NodeId -> [Text] -> ([DFGNode], NodeId)
+    mkDefNodes mExpr initId vars =
+      let (nsDL, endId) = foldl' (\(ns, cId) v ->
+            (ns `dlAppend` dlSingleton (DFGNode cId (DefAssignment v) mExpr), cId + 1)) (dlEmpty, initId) vars
+      in (dlToList nsDL, endId)
+
     step (nodesAcc, edgesAcc, curStack, curId) stmt = case stmt of
       StmtAssign targets val ->
         let (useNodes, useEdges, nextId1) = extractExprUsesStack curStack val curId
             assignedVars = concatMap extractTargetVars targets
             walrusVars = collectWalrusDefs val
             allDefs = assignedVars ++ walrusVars
-            (defNodes, nextId2) = foldl (\(ns, cId) v ->
-              (ns ++ [DFGNode cId (DefAssignment v) (Just val)], cId + 1)) ([], nextId1) allDefs
+            (defNodes, nextId2) = mkDefNodes (Just val) nextId1 allDefs
             defEdges = [ DFGEdge (dfgNodeId srcNode) (dfgNodeId targetNode) v
                        | (targetNode, v) <- zip defNodes allDefs
                        , srcNode <- useNodes
                        ]
-            newStack = foldl (\s (dNode, v) -> updateStack v (dfgNodeId dNode) s) curStack (zip defNodes allDefs)
-        in (nodesAcc ++ useNodes ++ defNodes, edgesAcc ++ useEdges ++ defEdges, newStack, nextId2)
+            newStack = foldl' (\s (dNode, v) -> updateStack v (dfgNodeId dNode) s) curStack (zip defNodes allDefs)
+        in ( nodesAcc `dlAppend` dlFromList useNodes `dlAppend` dlFromList defNodes
+           , edgesAcc `dlAppend` dlFromList useEdges `dlAppend` dlFromList defEdges
+           , newStack
+           , nextId2
+           )
 
       StmtAnnAssign target _ mVal ->
         let assignedVars = extractTargetVars target
             (useNodes, useEdges, nextId1) = maybe ([], [], curId) (\val -> extractExprUsesStack curStack val curId) mVal
             walrusVars = maybe [] collectWalrusDefs mVal
             allDefs = assignedVars ++ walrusVars
-            (defNodes, nextId2) = foldl (\(ns, cId) v ->
-              (ns ++ [DFGNode cId (DefAssignment v) mVal], cId + 1)) ([], nextId1) allDefs
+            (defNodes, nextId2) = mkDefNodes mVal nextId1 allDefs
             defEdges = [ DFGEdge (dfgNodeId srcNode) (dfgNodeId targetNode) v
                        | (targetNode, v) <- zip defNodes allDefs
                        , srcNode <- useNodes
                        ]
-            newStack = foldl (\s (dNode, v) -> updateStack v (dfgNodeId dNode) s) curStack (zip defNodes allDefs)
-        in (nodesAcc ++ useNodes ++ defNodes, edgesAcc ++ useEdges ++ defEdges, newStack, nextId2)
+            newStack = foldl' (\s (dNode, v) -> updateStack v (dfgNodeId dNode) s) curStack (zip defNodes allDefs)
+        in ( nodesAcc `dlAppend` dlFromList useNodes `dlAppend` dlFromList defNodes
+           , edgesAcc `dlAppend` dlFromList useEdges `dlAppend` dlFromList defEdges
+           , newStack
+           , nextId2
+           )
 
       StmtAugAssign target op val ->
         let combinedExpr = ExprBinary op target val
@@ -190,73 +231,82 @@ processStmtsWithStack initialStack stmts startId =
             assignedVars = extractTargetVars target
             walrusVars = collectWalrusDefs val
             allDefs = assignedVars ++ walrusVars
-            (defNodes, nextId2) = foldl (\(ns, cId) v ->
-              (ns ++ [DFGNode cId (DefAssignment v) (Just combinedExpr)], cId + 1)) ([], nextId1) allDefs
+            (defNodes, nextId2) = mkDefNodes (Just combinedExpr) nextId1 allDefs
             defEdges = [ DFGEdge (dfgNodeId srcNode) (dfgNodeId targetNode) v
                        | (targetNode, v) <- zip defNodes allDefs
                        , srcNode <- useNodes
                        ]
-            newStack = foldl (\s (dNode, v) -> updateStack v (dfgNodeId dNode) s) curStack (zip defNodes allDefs)
-        in (nodesAcc ++ useNodes ++ defNodes, edgesAcc ++ useEdges ++ defEdges, newStack, nextId2)
+            newStack = foldl' (\s (dNode, v) -> updateStack v (dfgNodeId dNode) s) curStack (zip defNodes allDefs)
+        in ( nodesAcc `dlAppend` dlFromList useNodes `dlAppend` dlFromList defNodes
+           , edgesAcc `dlAppend` dlFromList useEdges `dlAppend` dlFromList defEdges
+           , newStack
+           , nextId2
+           )
 
       StmtReturn mVal ->
         let (useNodes, useEdges, nextId1) = maybe ([], [], curId) (\val -> extractExprUsesStack curStack val curId) mVal
-        in (nodesAcc ++ useNodes, edgesAcc ++ useEdges, curStack, nextId1)
+        in (nodesAcc `dlAppend` dlFromList useNodes, edgesAcc `dlAppend` dlFromList useEdges, curStack, nextId1)
 
       StmtIf cond thenB elseB ->
         let (cNodes, cEdges, nextId1) = extractExprUsesStack curStack cond curId
             walrusVars = collectWalrusDefs cond
-            (wNodes, nextId1_w) = foldl (\(ns, cId) v ->
-              (ns ++ [DFGNode cId (DefAssignment v) (Just cond)], cId + 1)) ([], nextId1) walrusVars
-            condStack = foldl (\s (dNode, v) -> updateStack v (dfgNodeId dNode) s) curStack (zip wNodes walrusVars)
+            (wNodes, nextId1_w) = mkDefNodes (Just cond) nextId1 walrusVars
+            condStack = foldl' (\s (dNode, v) -> updateStack v (dfgNodeId dNode) s) curStack (zip wNodes walrusVars)
             (tNodes, tEdges, thenStack, nextId2) = processStmtsWithStack condStack thenB nextId1_w
             (eNodes, eEdges, elseStack, nextId3) = processStmtsWithStack condStack elseB nextId2
             (phiNodes, phiEdges, mergedStack, nextId4) = mergeBranchDefs condStack thenStack elseStack nextId3
-        in ( nodesAcc ++ cNodes ++ wNodes ++ tNodes ++ eNodes ++ phiNodes
-           , edgesAcc ++ cEdges ++ tEdges ++ eEdges ++ phiEdges
+        in ( nodesAcc `dlAppend` dlFromList cNodes `dlAppend` dlFromList wNodes `dlAppend` dlFromList tNodes `dlAppend` dlFromList eNodes `dlAppend` dlFromList phiNodes
+           , edgesAcc `dlAppend` dlFromList cEdges `dlAppend` dlFromList tEdges `dlAppend` dlFromList eEdges `dlAppend` dlFromList phiEdges
            , mergedStack
            , nextId4
            )
 
       StmtWhile cond body elseB ->
-        let (cNodes, cEdges, nextId1) = extractExprUsesStack curStack cond curId
+        let loopModVars = collectModifiedVars body
+            (phiHeaders, headerStack, nextId1) = allocLoopHeaderPhis curStack loopModVars Set.empty curId
+            (cNodes, cEdges, nextId2) = extractExprUsesStack headerStack cond nextId1
             walrusVars = collectWalrusDefs cond
-            (wNodes, nextId1_w) = foldl (\(ns, cId) v ->
-              (ns ++ [DFGNode cId (DefAssignment v) (Just cond)], cId + 1)) ([], nextId1) walrusVars
-            condStack = foldl (\s (dNode, v) -> updateStack v (dfgNodeId dNode) s) curStack (zip wNodes walrusVars)
-            (bNodes, bEdges, bodyStack, nextId2) = processStmtsWithStack condStack body nextId1_w
-            (eNodes, eEdges, elseStack, nextId3) = processStmtsWithStack condStack elseB nextId2
-            (phiNodes, phiEdges, mergedStack, nextId4) = mergeBranchDefs condStack bodyStack elseStack nextId3
-        in ( nodesAcc ++ cNodes ++ wNodes ++ bNodes ++ eNodes ++ phiNodes
-           , edgesAcc ++ cEdges ++ bEdges ++ eEdges ++ phiEdges
-           , mergedStack
-           , nextId4
-           )
-
-      StmtFor target iter body elseB ->
-        let (iNodes, iEdges, nextId1) = extractExprUsesStack curStack iter curId
-            vars = extractTargetVars target
-            (defNodes, nextId2) = foldl (\(ns, cId) v ->
-              (ns ++ [DFGNode cId (DefAssignment v) (Just iter)], cId + 1)) ([], nextId1) vars
-            targetStack = foldl (\s (dNode, v) -> updateStack v (dfgNodeId dNode) s) curStack (zip defNodes vars)
-            (bNodes, bEdges, bodyStack, nextId3) = processStmtsWithStack targetStack body nextId2
-            (eNodes, eEdges, elseStack, nextId4) = processStmtsWithStack targetStack elseB nextId3
-            (phiNodes, phiEdges, mergedStack, nextId5) = mergeBranchDefs targetStack bodyStack elseStack nextId4
-        in ( nodesAcc ++ iNodes ++ defNodes ++ bNodes ++ eNodes ++ phiNodes
-           , edgesAcc ++ iEdges ++ bEdges ++ eEdges ++ phiEdges
+            (wNodes, nextId2_w) = mkDefNodes (Just cond) nextId2 walrusVars
+            condStack = foldl' (\s (dNode, v) -> updateStack v (dfgNodeId dNode) s) headerStack (zip wNodes walrusVars)
+            (bNodes, bEdges, bodyStack, nextId3) = processStmtsWithStack condStack body nextId2_w
+            (finalPhiNodes, finalPhiEdges) = finalizeLoopHeaderPhis phiHeaders bodyStack
+            (eNodes, eEdges, elseStack, nextId4) = processStmtsWithStack headerStack elseB nextId3
+            (postPhiNodes, postPhiEdges, mergedStack, nextId5) =
+              if null elseB
+                then ([], [], headerStack, nextId4)
+                else mergeBranchDefs headerStack headerStack elseStack nextId4
+        in ( nodesAcc `dlAppend` dlFromList finalPhiNodes `dlAppend` dlFromList cNodes `dlAppend` dlFromList wNodes `dlAppend` dlFromList bNodes `dlAppend` dlFromList eNodes `dlAppend` dlFromList postPhiNodes
+           , edgesAcc `dlAppend` dlFromList finalPhiEdges `dlAppend` dlFromList cEdges `dlAppend` dlFromList bEdges `dlAppend` dlFromList eEdges `dlAppend` dlFromList postPhiEdges
            , mergedStack
            , nextId5
            )
 
+      StmtFor target iter body elseB ->
+        analyzeLoopFor target iter body elseB nodesAcc edgesAcc curStack curId
+
+      StmtAsyncFor target iter body elseB ->
+        analyzeLoopFor target iter body elseB nodesAcc edgesAcc curStack curId
+
+      StmtLoop body ->
+        let loopModVars = collectModifiedVars body
+            (phiHeaders, headerStack, nextId1) = allocLoopHeaderPhis curStack loopModVars Set.empty curId
+            (bNodes, bEdges, bodyStack, nextId2) = processStmtsWithStack headerStack body nextId1
+            (finalPhiNodes, finalPhiEdges) = finalizeLoopHeaderPhis phiHeaders bodyStack
+        in ( nodesAcc `dlAppend` dlFromList finalPhiNodes `dlAppend` dlFromList bNodes
+           , edgesAcc `dlAppend` dlFromList finalPhiEdges `dlAppend` dlFromList bEdges
+           , headerStack
+           , nextId2
+           )
+
       StmtTry tryB handlers elseB finB ->
         let (tNodes, tEdges, tryStack, nextId1) = processStmtsWithStack curStack tryB curId
-            (hNodes, hEdges, hStacks, nextId2) = foldl stepHandler ([], [], [], nextId1) handlers
+            (hNodesDL, hEdgesDL, hStacksDL, nextId2) = foldl' stepHandler (dlEmpty, dlEmpty, dlEmpty, nextId1) handlers
             (eNodes, eEdges, elseStack, nextId3) = processStmtsWithStack tryStack elseB nextId2
-            branchStacks = (if null elseB then tryStack else elseStack) : hStacks
+            branchStacks = (if null elseB then tryStack else elseStack) : dlToList hStacksDL
             (phiNodes, phiEdges, mergedStack, nextId4) = mergeMultiBranchDefs curStack branchStacks nextId3
             (fNodes, fEdges, finStack, nextId5) = processStmtsWithStack mergedStack finB nextId4
-        in ( nodesAcc ++ tNodes ++ hNodes ++ eNodes ++ phiNodes ++ fNodes
-           , edgesAcc ++ tEdges ++ hEdges ++ eEdges ++ phiEdges ++ fEdges
+        in ( nodesAcc `dlAppend` dlFromList tNodes `dlAppend` hNodesDL `dlAppend` dlFromList eNodes `dlAppend` dlFromList phiNodes `dlAppend` dlFromList fNodes
+           , edgesAcc `dlAppend` dlFromList tEdges `dlAppend` hEdgesDL `dlAppend` dlFromList eEdges `dlAppend` dlFromList phiEdges `dlAppend` dlFromList fEdges
            , finStack
            , nextId5
            )
@@ -268,51 +318,74 @@ processStmtsWithStack initialStack stmts startId =
                 excNode = [DFGNode cId (DefAssignment name) Nothing | Just name <- [mExcName]]
                 cId1 = if null excNode then cId else cId + 1
                 (hN, hE, hS, cId2) = processStmtsWithStack excStack hStmts cId1
-            in (nsAcc ++ excNode ++ hN, esAcc ++ hE, stAcc ++ [hS], cId2)
+            in (nsAcc `dlAppend` dlFromList excNode `dlAppend` dlFromList hN, esAcc `dlAppend` dlFromList hE, stAcc `dlAppend` dlSingleton hS, cId2)
 
       StmtSwitch expr cases defaultStmts ->
         let (eNodes, eEdges, nextId1) = extractExprUsesStack curStack expr curId
-            (cNodes, cEdges, caseStacks, nextId2) = foldl stepCase ([], [], [], nextId1) cases
+            (cNodesDL, cEdgesDL, caseStacksDL, nextId2) = foldl' stepCase (dlEmpty, dlEmpty, dlEmpty, nextId1) cases
             (defNodes, defEdges, defStack, nextId3) = processStmtsWithStack curStack defaultStmts nextId2
-            allBranchStacks = defStack : caseStacks
+            allBranchStacks = defStack : dlToList caseStacksDL
             (phiNodes, phiEdges, mergedStack, nextId4) = mergeMultiBranchDefs curStack allBranchStacks nextId3
-        in ( nodesAcc ++ eNodes ++ cNodes ++ defNodes ++ phiNodes
-           , edgesAcc ++ eEdges ++ cEdges ++ defEdges ++ phiEdges
+        in ( nodesAcc `dlAppend` dlFromList eNodes `dlAppend` cNodesDL `dlAppend` dlFromList defNodes `dlAppend` dlFromList phiNodes
+           , edgesAcc `dlAppend` dlFromList eEdges `dlAppend` cEdgesDL `dlAppend` dlFromList defEdges `dlAppend` dlFromList phiEdges
            , mergedStack
            , nextId4
            )
         where
           stepCase (nsAcc, esAcc, stAcc, cId) (_, cStmts) =
             let (cN, cE, cS, nId) = processStmtsWithStack curStack cStmts cId
-            in (nsAcc ++ cN, esAcc ++ cE, stAcc ++ [cS], nId)
+            in (nsAcc `dlAppend` dlFromList cN, esAcc `dlAppend` dlFromList cE, stAcc `dlAppend` dlSingleton cS, nId)
 
       StmtMatch expr cases ->
         let (eNodes, eEdges, nextId1) = extractExprUsesStack curStack expr curId
-            (cNodes, cEdges, caseStacks, nextId2) = foldl stepCase ([], [], [], nextId1) cases
-            (phiNodes, phiEdges, mergedStack, nextId3) = mergeMultiBranchDefs curStack caseStacks nextId2
-        in ( nodesAcc ++ eNodes ++ cNodes ++ phiNodes
-           , edgesAcc ++ eEdges ++ cEdges ++ phiEdges
+            (cNodesDL, cEdgesDL, caseStacksDL, nextId2) = foldl' stepCase (dlEmpty, dlEmpty, dlEmpty, nextId1) cases
+            (phiNodes, phiEdges, mergedStack, nextId3) = mergeMultiBranchDefs curStack (dlToList caseStacksDL) nextId2
+        in ( nodesAcc `dlAppend` dlFromList eNodes `dlAppend` cNodesDL `dlAppend` dlFromList phiNodes
+           , edgesAcc `dlAppend` dlFromList eEdges `dlAppend` cEdgesDL `dlAppend` dlFromList phiEdges
            , mergedStack
            , nextId3
            )
         where
           stepCase (nsAcc, esAcc, stAcc, cId) mc =
             let (cN, cE, cS, nId) = processStmtsWithStack curStack (mcBody mc) cId
-            in (nsAcc ++ cN, esAcc ++ cE, stAcc ++ [cS], nId)
+            in (nsAcc `dlAppend` dlFromList cN, esAcc `dlAppend` dlFromList cE, stAcc `dlAppend` dlSingleton cS, nId)
 
       StmtExpr e ->
         let (useNodes, useEdges, nextId1) = extractExprUsesStack curStack e curId
             walrusVars = collectWalrusDefs e
-            (defNodes, nextId2) = foldl (\(ns, cId) v ->
-              (ns ++ [DFGNode cId (DefAssignment v) (Just e)], cId + 1)) ([], nextId1) walrusVars
+            (defNodes, nextId2) = mkDefNodes (Just e) nextId1 walrusVars
             walrusEdges = [ DFGEdge (dfgNodeId srcNode) (dfgNodeId targetNode) v
                           | (targetNode, v) <- zip defNodes walrusVars
                           , srcNode <- useNodes
                           ]
-            newStack = foldl (\s (dNode, v) -> updateStack v (dfgNodeId dNode) s) curStack (zip defNodes walrusVars)
-        in (nodesAcc ++ useNodes ++ defNodes, edgesAcc ++ useEdges ++ walrusEdges, newStack, nextId2)
+            newStack = foldl' (\s (dNode, v) -> updateStack v (dfgNodeId dNode) s) curStack (zip defNodes walrusVars)
+        in ( nodesAcc `dlAppend` dlFromList useNodes `dlAppend` dlFromList defNodes
+           , edgesAcc `dlAppend` dlFromList useEdges `dlAppend` dlFromList walrusEdges
+           , newStack
+           , nextId2
+           )
 
       _ -> (nodesAcc, edgesAcc, curStack, curId)
+
+    analyzeLoopFor target iter body elseB nodesAcc edgesAcc curStack curId =
+      let (iNodes, iEdges, nextId1) = extractExprUsesStack curStack iter curId
+          vars = extractTargetVars target
+          loopModVars = collectModifiedVars body
+          (phiHeaders, headerStack, nextId2) = allocLoopHeaderPhis curStack loopModVars (Set.fromList vars) nextId1
+          (defNodes, nextId3) = mkDefNodes (Just iter) nextId2 vars
+          targetStack = foldl' (\s (dNode, v) -> updateStack v (dfgNodeId dNode) s) headerStack (zip defNodes vars)
+          (bNodes, bEdges, bodyStack, nextId4) = processStmtsWithStack targetStack body nextId3
+          (finalPhiNodes, finalPhiEdges) = finalizeLoopHeaderPhis phiHeaders bodyStack
+          (eNodes, eEdges, elseStack, nextId5) = processStmtsWithStack headerStack elseB nextId4
+          (postPhiNodes, postPhiEdges, mergedStack, nextId6) =
+            if null elseB
+              then ([], [], targetStack, nextId5)
+              else mergeBranchDefs targetStack targetStack elseStack nextId5
+      in ( nodesAcc `dlAppend` dlFromList iNodes `dlAppend` dlFromList finalPhiNodes `dlAppend` dlFromList defNodes `dlAppend` dlFromList bNodes `dlAppend` dlFromList eNodes `dlAppend` dlFromList postPhiNodes
+         , edgesAcc `dlAppend` dlFromList iEdges `dlAppend` dlFromList finalPhiEdges `dlAppend` dlFromList bEdges `dlAppend` dlFromList eEdges `dlAppend` dlFromList postPhiEdges
+         , mergedStack
+         , nextId6
+         )
 
 extractTargetVars :: Expr -> [Text]
 extractTargetVars = \case
@@ -331,11 +404,11 @@ mergeMultiBranchDefs :: ScopeStack -> [ScopeStack] -> NodeId -> ([DFGNode], [DFG
 mergeMultiBranchDefs inStack branchStacks startId =
   let allVars = Set.toList (Set.unions (map Map.keysSet branchTops))
       diffVars = filter isDiff allVars
-      (phiNodes, phiEdges, newDefs, nextId) = foldl step ([], [], inTop, startId) diffVars
+      (phiNodesDL, phiEdgesDL, newDefs, nextId) = foldl' step (dlEmpty, dlEmpty, inTop, startId) diffVars
       finalStack = case inStack of
         (_:rest) -> newDefs : rest
         []       -> [newDefs]
-  in (phiNodes, phiEdges, finalStack, nextId)
+  in (dlToList phiNodesDL, dlToList phiEdgesDL, finalStack, nextId)
   where
     inTop = case inStack of (s:_) -> s; [] -> Map.empty
     branchTops = [case s of (t:_) -> t; [] -> Map.empty | s <- branchStacks]
@@ -360,7 +433,87 @@ mergeMultiBranchDefs inStack branchStacks startId =
            let phiNode = DFGNode cId (DefPhi incomingDefs) (Just (ExprId v))
                phiEdges = [DFGEdge src cId v | src <- incomingDefs]
                newDefsAcc = Map.insert v cId defsAcc
-           in (nsAcc ++ [phiNode], esAcc ++ phiEdges, newDefsAcc, cId + 1)
+           in (nsAcc `dlAppend` dlSingleton phiNode, esAcc `dlAppend` dlFromList phiEdges, newDefsAcc, cId + 1)
+
+-- | Collect variables modified anywhere inside a statement list (dominance-frontier
+-- iterated phi candidates for loop headers).
+collectModifiedVars :: [Stmt] -> Set Text
+collectModifiedVars = foldl' (\acc s -> Set.union acc (stmtDefs s)) Set.empty
+  where
+    stmtDefs = \case
+      StmtAssign targets val ->
+        Set.fromList (concatMap extractTargetVars targets ++ collectWalrusDefs val)
+      StmtAnnAssign target _ mVal ->
+        Set.fromList (extractTargetVars target ++ maybe [] collectWalrusDefs mVal)
+      StmtAugAssign target _ val ->
+        Set.fromList (extractTargetVars target ++ collectWalrusDefs val)
+      StmtExpr e ->
+        Set.fromList (collectWalrusDefs e)
+      StmtIf c t e ->
+        Set.unions [Set.fromList (collectWalrusDefs c), collectModifiedVars t, collectModifiedVars e]
+      StmtWhile c b e ->
+        Set.unions [Set.fromList (collectWalrusDefs c), collectModifiedVars b, collectModifiedVars e]
+      StmtFor t _ b e ->
+        Set.unions [Set.fromList (extractTargetVars t), collectModifiedVars b, collectModifiedVars e]
+      StmtAsyncFor t _ b e ->
+        Set.unions [Set.fromList (extractTargetVars t), collectModifiedVars b, collectModifiedVars e]
+      StmtTry b hs e f ->
+        Set.unions (collectModifiedVars b : collectModifiedVars e : collectModifiedVars f : [collectModifiedVars hb | (_, _, hb) <- hs])
+      StmtWith items b ->
+        Set.union (Set.fromList [v | (_, Just tgt) <- items, v <- extractTargetVars tgt]) (collectModifiedVars b)
+      StmtAsyncWith items b ->
+        Set.union (Set.fromList [v | (_, Just tgt) <- items, v <- extractTargetVars tgt]) (collectModifiedVars b)
+      StmtSwitch _ cs d ->
+        Set.union (foldMap (collectModifiedVars . snd) cs) (collectModifiedVars d)
+      StmtMatch _ cs ->
+        foldMap (collectModifiedVars . mcBody) cs
+      StmtLoop b ->
+        collectModifiedVars b
+      _ -> Set.empty
+
+-- | Compute the ordered list of loop-carried variables requiring SSA phi placement
+-- at a loop header, given the pre-loop scope and loop body statements.
+computeLoopPhiVars :: ScopeStack -> [Stmt] -> Set Text -> [(Text, NodeId)]
+computeLoopPhiVars stack body excludeSet =
+  let modVars = Set.difference (collectModifiedVars body) excludeSet
+  in [ (v, preId)
+     | v <- Set.toAscList modVars
+     , Just preId <- [lookupStack v stack]
+     ]
+
+allocLoopHeaderPhis
+  :: ScopeStack
+  -> Set Text
+  -> Set Text
+  -> NodeId
+  -> ([(Text, NodeId, NodeId)], ScopeStack, NodeId)
+allocLoopHeaderPhis stack modVars excludeSet startId =
+  let candidates = Set.toAscList (Set.difference modVars excludeSet)
+      step (acc, sAcc, cId) v = case lookupStack v stack of
+        Just preId ->
+          ((v, preId, cId) : acc, updateStack v cId sAcc, cId + 1)
+        Nothing ->
+          (acc, sAcc, cId)
+      (revHeaders, headerStack, nextId) = foldl' step ([], stack, startId) candidates
+  in (reverse revHeaders, headerStack, nextId)
+
+finalizeLoopHeaderPhis
+  :: [(Text, NodeId, NodeId)]
+  -> ScopeStack
+  -> ([DFGNode], [DFGEdge])
+finalizeLoopHeaderPhis headers bodyStack =
+  let step (nsAcc, esAcc) (v, preId, phiId) =
+        let mBodyId = lookupStack v bodyStack
+            incoming = case mBodyId of
+              Just bId | bId /= phiId -> [preId, bId]
+              _                       -> [preId]
+            node = DFGNode phiId (DefPhi incoming) (Just (ExprId v))
+            edges =
+              DFGEdge preId phiId v
+                : [DFGEdge bId phiId v | Just bId <- [mBodyId], bId /= phiId]
+        in (nsAcc `dlAppend` dlSingleton node, esAcc `dlAppend` dlFromList edges)
+      (nsDL, esDL) = foldl' step (dlEmpty, dlEmpty) headers
+  in (dlToList nsDL, dlToList esDL)
 
 extractExprUses :: Map Text NodeId -> Expr -> NodeId -> ([DFGNode], [DFGEdge], NodeId)
 extractExprUses activeDefs expr startId = extractExprUsesStack [activeDefs] expr startId
@@ -368,15 +521,15 @@ extractExprUses activeDefs expr startId = extractExprUsesStack [activeDefs] expr
 extractExprUsesStack :: ScopeStack -> Expr -> NodeId -> ([DFGNode], [DFGEdge], NodeId)
 extractExprUsesStack stack expr startId =
   let readVars = collectVarReads expr
-      (nodes, edges, nextId) = foldl step ([], [], startId) (Set.toList readVars)
-  in (nodes, edges, nextId)
+      (nodesDL, edgesDL, nextId) = foldl' step (dlEmpty, dlEmpty, startId) (Set.toList readVars)
+  in (dlToList nodesDL, dlToList edgesDL, nextId)
   where
     step (ns, es, curId) v =
       let useNode = DFGNode curId (UseRead v) (Just expr)
-          edge = case lookupStack v stack of
-            Just defNodeId -> [DFGEdge defNodeId curId v]
-            Nothing        -> []
-      in (ns ++ [useNode], es ++ edge, curId + 1)
+          edges' = case lookupStack v stack of
+            Just defNodeId -> dlSingleton (DFGEdge defNodeId curId v)
+            Nothing        -> dlEmpty
+      in (ns `dlAppend` dlSingleton useNode, es `dlAppend` edges', curId + 1)
 
 collectWalrusDefs :: Expr -> [Text]
 collectWalrusDefs = \case

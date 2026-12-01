@@ -60,13 +60,13 @@
         {
             "fingerprints": {
                 "call_graph": "0d5de4eb9b34af9ec68aff53e5b10e9e246adcd7f23550fd596e96310968f899",
-                "composite": "a8d26572bd4ad5eb01a56522a2bd6a44bfb9b6327265b67e60e22e351ea84ec6",
-                "control_flow": "477d528ff6b443a079184ddae2579915734c1e11ce0e201bc2ced5bbb536f80c",
-                "data_flow": "109753d0ae8d0315dddc0d9f92ad46632619334cca14453b0106e862b75b1c15",
+                "composite": "11dabdb46ca05a0f03cb0b8c2d89f3f6d6f43f5e31d71ae69b47c0921e5e1aba",
+                "control_flow": "2ed0390947327eac2b48eac2ea1fb4dcd58e078d8f48c8ddc4521ae3db9623cf",
+                "data_flow": "1639e6b5a36e44dfdf68c4536c77d679a7c2e770565c57a552bfe98c550746e8",
                 "declaration": "c3d3b2992562993366381572004cdd18d063d2ddb9ca3db133789a839dbea8af",
                 "dependency": "55e10cc4cdfc67642b28ee00e80ba0bf211cec0a6b81afa87e2979a7011ab31f",
                 "source": "3c72d298d4a062c5eb87d62241b55f0d6cc884cab8fbb4b70b1f0587317b149f",
-                "structural": "856f881460b84241146795651abfb3c920839a702a3de663d3a81b002a335eab",
+                "structural": "6c6958287aad7235a1b1f3face233e1b1e241c848a0d6bbaec0a665f0fc4b10a",
                 "type_contract": "0e80ce166062695c598ba895934d64324477022676e6e8c30e03d2d2d17c604a"
             },
             "path": "src\\requests\\_internal_utils.py"
@@ -74,13 +74,13 @@
         {
             "fingerprints": {
                 "call_graph": "231c46b605bdd24d14e3971cc22645bbec596758bae467c77d8911d6e0ba14f0",
-                "composite": "7cac438c0b697586438536b0125bd08ec1ca0396a4d0fa70a15d6e19d4b8dd87",
+                "composite": "de4152b4954241aa539a3c0f8d3c2d5dcca1dc94dc9cedf2d126a7e26e79a590",
                 "control_flow": "8ac8d982b84dcb804776f07347f051c94d04d3f59bc860cae9b0318ae60ae4af",
-                "data_flow": "4b2eadf81e3fd6d81385e615ffef2e13a0157c44575ac24363b42266bc7fc39d",
+                "data_flow": "86ae59230d09445ebf8769c56250f4c780659eabd2b01fe44a69de4f0ba68a68",
                 "declaration": "8f0873ed0db7c39dc9ff7028577e6a6f7d9f35f7d77186291f5447b4cdf42220",
                 "dependency": "b80561e21635dbc0994c155246e6d265de056d8c7ebbf48479ed515244d8a9bb",
                 "source": "c35ba30ee054ed8744989fee2cddd06a581255a6929e58f0947d1824530095f1",
-                "structural": "fd52c60fdfe5aeeef0e91e1d4041a630badafd37a1c5350c7ec3308860f849be",
+                "structural": "119d672d8e2043c60918743af50446878b40edecc3c1c717595ba6355b94c39b",
                 "type_contract": "575034aaa2b279c90b7a3625f79e2aebf790fc19aa347bb49fdb1147c57f95dd"
             },
             "path": "src\\requests\\auth.py"
@@ -102,9 +102,9 @@
         {
             "fingerprints": {
                 "call_graph": "238b74b8c6528ffbe2c50eaeb7ad7129df6588316170208f37f3c22c1944929b",
-                "composite": "9616283066b7efebd8eb95b18be4bb268eb216e86b51b652771d0116ccdf5a61",
+                "composite": "536145a5573dc2b6b09cd3f81f5a25d357c0e0743376e450ae3217c2e13a99d3",
                 "control_flow": "91d8596bded549927c4f96423554bdadfb67c7f49bae9bdb9803253424bfc5f7",
-                "data_flow": "29cf4d40138470d402d2cf95a20da5c752309d5a4a5ef59c00808a38e7c73014",
+                "data_flow": "6a68345b2aa0c4fb096b1f14c43bf07d2a8dbb7d5224b9bb38e2c2f12f720cc1",
                 "declaration": "bf211105c7044d3c9afcb97fa355f7c39ffd383e9eb6c5bfc81b4ee6cb46e1df",
                 "dependency": "802264c4b47843264d52b4a31ff6d5d665fbc32883cfc315f0ee993560246a8d",
                 "source": "da30c58688e387d3a0fece16554b52178838caafa6b098794d2b9a2b9cf82394",
@@ -130,9 +130,9 @@
         {
             "fingerprints": {
                 "call_graph": "335f9f6cc5e7880d8dd167c8634bef230e55dd27e5f171dd2b9fbf9c40413c6c",
-                "composite": "cbfd34def3e24e0141688ad3cf32d7f2e0720ae214529ebac79b8241961a9e2a",
+                "composite": "38de89eaf0c35bc9f9ce8ec5f85c1677bab7004651526e02be73ce2a3b8b6264",
                 "control_flow": "8b27819b700251708d7d7877a7b540317a3471b06c7c18d27397fb7a4dfb693c",
-                "data_flow": "3807313a945d566f6d0ce639bc7440884aad83e284b5289ce37ac8cd975c3b16",
+                "data_flow": "2b404c8f76469734fe34a0d92299fbd0dfc8c898378ece578bb441f6cba62743",
                 "declaration": "4322fd2bc0a137d1375b37b3b2e2b4715b3d3dd7ca9682438d4fea0f8437fad3",
                 "dependency": "da7fdc26241697395e0de531fa5a91fef4fea25d5c4b9e0ebc79d195e6733217",
                 "source": "b745f5941ad2e2dcd9d44b5f09841c87a7353ab669ba82443f70b480f178082d",
@@ -214,9 +214,9 @@
         {
             "fingerprints": {
                 "call_graph": "ba7d0e59aa0353c626fb4a6bc55ac2fd7c96b255100124f5598d2c47d56569dd",
-                "composite": "9ca7a9b0dc19ea178e969c2e559d10cad4b33e5f16e87ed17e0c1dd1723ab12c",
+                "composite": "c48a934289f36eacd991596085f2c177357e33d378896d51a447811b7ef9fc1f",
                 "control_flow": "b954859e906e7e3ba06585625e9dd63a0514578d752599857d505c43287a852c",
-                "data_flow": "ba231dec262e0324e92f8d62fff9a2bd81a05b21356c00b19b6c895016a8e7bf",
+                "data_flow": "656d1e3855b015a96c5d544163afa777e84079bcb30d35984bc548a772efe809",
                 "declaration": "7b7437079ee8f3702f12cfb7617796c53cfc34ec19f0d922276e1436331867bc",
                 "dependency": "3fbff80e939a80874a0d5e34c02b84096e9efdab55bcec0906883e2d0596cf76",
                 "source": "5c9b58935862cf3b2aea3475ac0377620c6badb7c4ea61dbbccf673f1eaa59fd",
@@ -270,13 +270,13 @@
         {
             "fingerprints": {
                 "call_graph": "bcefb125a638bf7e169375e777fa9a4c8b0f251679e2a15c485a4026f8ba9753",
-                "composite": "b2ad5d25aa14d482a2fbccac3394e6bc7c64177f6c69982a12287c9740823dcb",
-                "control_flow": "a7533c72b0c764954fb4f3b6479553e6063d4a2e10324cef9b7843d6d9064390",
-                "data_flow": "9fb06189e39b9c3e3449e719d9cecbba8ff3f4975a219a2688327f570e098497",
+                "composite": "978b5a7c1fd63175d0256a22374d6e25f07c93aa3ec4310f193ff0db1fdab1fd",
+                "control_flow": "07d70f146e283c936aeeff27817036265a20e6f9760b0f43d608f163970881b1",
+                "data_flow": "a5acb9f8e487cda921c59eb06a469d8afd4187d6d059a5c31e4f987971c0bc0e",
                 "declaration": "a9e0982f657301be05636131b121db77e3704ad0e9d9eac34d5804da33c28bd5",
                 "dependency": "26fb36f59590f342596bc2214ac30e1897fc5d27fa584e4d0bf29e5e95c041d1",
                 "source": "6796fd983618217cb812db36714505f3bcb8ca245c314c379f1f14f026e686de",
-                "structural": "ff93de84b80a04c286e9ff979c287038c9094c12a70848365cc851c051dd2836",
+                "structural": "ef510fc10fc2208533cc875dea7b4d5306320dd24dfa09064a493a2cf0257ba4",
                 "type_contract": "1a602924c6e0f3802581c6ffd5863ce99b42926bdf9e2efbc0a36f8f3a412527"
             },
             "path": "tests\\testserver\\server.py"
@@ -296,8 +296,8 @@
             "path": "tests\\utils.py"
         }
     ],
-    "repository_fingerprint": "021edc63166980c2f22017b3ee1c562eff36595b1a5ff9c9aa9c750c4999b8c1",
-    "version": "0.3.0",
+    "repository_fingerprint": "4f6ca7d72dd07db13724d958a1547101f5d6fee7c7310c2e3ca4dc4967c00ad3",
+    "version": "0.4.0",
     "whole_repo_call_graph": "f87e69b26b22871e32fe7dd46705858424c8300a02803b82bbc1d75b9b06c2e5",
     "whole_repo_data_flow": "7a3f99351a2b36e76f0f51275b67710c347c70b8b8b9cc085082709fa003ae21"
 }

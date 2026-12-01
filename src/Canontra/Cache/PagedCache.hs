@@ -51,6 +51,7 @@ import qualified Data.ByteString.Lazy as LBS
 import qualified Data.List as List
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word16, Word32, Word64, Word8)
@@ -147,7 +148,7 @@ commonPrefixLen bs1 bs2 = go 0
 -- Returns the 4KB page-padded string table ByteString and an offset map for each path.
 encodePrefixDelta :: [BS.ByteString] -> (BS.ByteString, Map BS.ByteString (Word32, Word16))
 encodePrefixDelta paths =
-  let sortedPaths = List.sort (List.nub paths)
+  let sortedPaths = Set.toAscList (Set.fromList paths)
       go !_ !_ [] = (mempty, Map.empty)
       go !prevPath !curOff (p : rest) =
         let !prefix = if BS.null prevPath then 0 else commonPrefixLen prevPath p

@@ -15,6 +15,7 @@ IR nodes directly to SHA-256 context folds.
 -}
 module Canontra.Canonical.FusedStream
   ( fusedStreamProgram
+  , fusedStreamNormalizedProgram
   , fusedStreamDeclarations
   , fusedStreamModule
   , fusedStreamDeclarationStructural
@@ -22,6 +23,7 @@ module Canontra.Canonical.FusedStream
   , fusedStreamStmt
   , fusedStreamExpr
   , fusedHashProgram
+  , fusedHashNormalizedProgram
   , fusedHashDeclarations
   ) where
 
@@ -40,13 +42,19 @@ import Canontra.IR.Declaration
 import Canontra.IR.Dependency
 import Canontra.IR.Expression
 import Canontra.IR.Program
-import Canontra.Normalize.Normalize (isReflectionDocstring, normalizeModule, normalizeModuleDeclarations, preservesDocstrings)
+import Canontra.Normalize.Normalize (CanonicalProgram (..), isReflectionDocstring, normalizeModule, normalizeModuleDeclarations, preservesDocstrings, toCanonicalProgram)
 import Canontra.Types (Fingerprint)
 
 -- | Compute F1 Structural fingerprint directly from IR with fused single-pass normalization and hashing.
 {-# INLINE fusedHashProgram #-}
 fusedHashProgram :: Program -> Fingerprint
-fusedHashProgram = hashBuilderDirect . fusedStreamProgram
+fusedHashProgram = fusedHashNormalizedProgram . toCanonicalProgram
+
+-- | Compute F1 Structural fingerprint directly from an already-normalized 'CanonicalProgram'
+-- without repeating AST normalization passes.
+{-# INLINE fusedHashNormalizedProgram #-}
+fusedHashNormalizedProgram :: CanonicalProgram -> Fingerprint
+fusedHashNormalizedProgram = hashBuilderDirect . fusedStreamNormalizedProgram
 
 -- | Compute F2 Declaration fingerprint directly from declarations with fused single-pass normalization and hashing.
 {-# INLINE fusedHashDeclarations #-}
@@ -56,10 +64,16 @@ fusedHashDeclarations = hashBuilderDirect . fusedStreamDeclarations
 -- | Serialize a Program directly to a Builder applying normalization on-the-fly.
 {-# INLINE fusedStreamProgram #-}
 fusedStreamProgram :: Program -> BB.Builder
-fusedStreamProgram (Program modules lang) =
+fusedStreamProgram = fusedStreamNormalizedProgram . toCanonicalProgram
+
+-- | Serialize an already-normalized 'CanonicalProgram' directly to a Builder
+-- without re-running 'normalizeModule'.
+{-# INLINE fusedStreamNormalizedProgram #-}
+fusedStreamNormalizedProgram :: CanonicalProgram -> BB.Builder
+fusedStreamNormalizedProgram (CanonicalProgram (Program modules lang)) =
   tag 0x01 <>
   encodeText lang <>
-  encodeList fusedStreamModuleB modules
+  encodeList fusedStreamNormalizedModuleB modules
 
 -- | Serialize a list of declarations directly to a Builder applying normalization on-the-fly (F2 format).
 {-# INLINE fusedStreamDeclarations #-}
@@ -72,13 +86,15 @@ fusedStreamModule :: Module -> BB.Builder
 fusedStreamModule = fusedStreamModuleB
 
 fusedStreamModuleB :: Module -> BB.Builder
-fusedStreamModuleB rawMod =
-  let Module _ normImps normDecls cleanStmts = normalizeModule rawMod
-  in tag 0x10 <>
-     encodeText "" <>
-     encodeList fusedStreamImportB normImps <>
-     encodeList fusedStreamDeclarationStructuralB normDecls <>
-     encodeList fusedStreamStmtB cleanStmts
+fusedStreamModuleB = fusedStreamNormalizedModuleB . normalizeModule
+
+fusedStreamNormalizedModuleB :: Module -> BB.Builder
+fusedStreamNormalizedModuleB (Module _ normImps normDecls cleanStmts) =
+  tag 0x10 <>
+  encodeText "" <>
+  encodeList fusedStreamImportB normImps <>
+  encodeList fusedStreamDeclarationStructuralB normDecls <>
+  encodeList fusedStreamStmtB cleanStmts
 
 fusedStreamImportB :: ImportDecl -> BB.Builder
 fusedStreamImportB = \case

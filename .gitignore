@@ -40,9 +40,13 @@ cabal.project.local~*
 *.dylib
 
 # ==============================================================================
-# Canontra Local Cache & Runtime State
+# Canontra Local Cache, Slab State & AI Harness Snaps
 # ==============================================================================
 .canontra/
+.canontra-cache
+*.slab
+*.slab7
+*.tmp.*
 .cache/
 
 # ==============================================================================
@@ -92,3 +96,4 @@ Thumbs.db
 .vscode/
 *.iml
 .hls/
+.playwright-mcp/

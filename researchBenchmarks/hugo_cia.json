@@ -1,1 +1,1 @@
-{"impactDirectCallers":[],"impactInvalidatedTests":[],"impactSavedComputePct":100,"impactSeverity":"SeverityTrivia","impactTargetFile":"bufferpool/bufpool.go","impactTransitiveFiles":[]}
+{"impactDirectCallers":[{"symDeclName":"TestBufferPool","symFilePath":"bufferpool/bufpool_test.go","symKind":"KindFunction","symModule":"bufferpool","symTier2":"3c44928911f327864bc37382f6922955ef1c64a34a290331c19a417a2528173e"}],"impactInvalidatedTests":[],"impactSavedComputePct":100,"impactSeverity":"SeverityTrivia","impactTargetFile":"bufferpool/bufpool.go","impactTransitiveFiles":[]}

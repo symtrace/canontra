@@ -1,4 +1,7 @@
 {-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE DeriveAnyClass #-}
+{-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE MagicHash #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE StrictData #-}
@@ -20,6 +23,7 @@ module Canontra.Canonical.FastScan
   , isPureAsciiUnix
   ) where
 
+import Control.DeepSeq (NFData)
 import Data.Bits ((.&.), complement, xor)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Unsafe as BSU
@@ -29,6 +33,7 @@ import qualified Data.Text.Encoding as TE
 import Data.Word (Word64, Word8)
 import Foreign.Ptr (Ptr, castPtr, plusPtr)
 import Foreign.Storable (peek)
+import GHC.Generics (Generic)
 import System.IO.Unsafe (unsafePerformIO)
 
 import Canontra.Canonical.Unicode (canonicalizeText, normalizeLineEndings)
@@ -38,7 +43,8 @@ data ScanResult
   = PureAsciiUnix      -- ^ 100% pure ASCII with standard Unix '\n' line endings (Zero transformation needed).
   | ContainsCRLF       -- ^ ASCII or UTF-8 but contains '\r' (Requires line ending normalization).
   | RequiresUnicodeNFC -- ^ Contains non-ASCII bytes >= 0x80 (Requires Unicode NFC normalization).
-  deriving stock (Eq, Show, Enum, Bounded)
+  deriving stock (Eq, Show, Enum, Bounded, Generic)
+  deriving anyclass (NFData)
 
 -- | Scans a ByteString 8 bytes per CPU cycle using 64-bit SWAR bit-twiddling.
 {-# INLINE scanAsciiAndLineEndings #-}

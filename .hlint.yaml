@@ -1,0 +1,59 @@
+# ==============================================================================
+# Canontra HLint Configuration (Pure Haskell Static Linter & PR Review)
+# ==============================================================================
+
+- arguments:
+    - --color=never
+
+# ------------------------------------------------------------------------------
+# Strict Security & Performance Bans (treated as Errors in CI)
+# ------------------------------------------------------------------------------
+- error:
+    lhs: Data.List.foldl
+    rhs: Data.List.foldl'
+    name: "Avoid lazy foldl (space leak); use Data.List.foldl'"
+
+- error:
+    lhs: Data.List.nub
+    rhs: Data.Set.toList . Data.Set.fromList
+    name: "Avoid O(N^2) Data.List.nub; use Data.Set or Data.IntSet"
+
+- error:
+    lhs: System.Process.callCommand
+    rhs: System.Process.readProcessWithExitCode
+    name: "Security: Avoid shell-invoking callCommand; use argv-based readProcessWithExitCode"
+
+- error:
+    lhs: System.Process.spawnCommand
+    rhs: System.Process.readProcessWithExitCode
+    name: "Security: Avoid shell-invoking spawnCommand; use argv-based readProcessWithExitCode"
+
+- warn:
+    lhs: System.IO.Unsafe.unsafePerformIO
+    rhs: ""
+    name: "Audit required: unsafePerformIO breaks referential transparency"
+
+# ------------------------------------------------------------------------------
+# Intentional Systems-Haskell Style Ignores (prevent false-positive PR noise)
+# ------------------------------------------------------------------------------
+- ignore: { name: "Reduce duplication" }
+- ignore: { name: "Eta reduce" }
+- ignore: { name: "Use newtype instead of data" }
+- ignore: { name: "Use uncurry" }
+- ignore: { name: "Use tuple-section" }
+- ignore: { name: "Avoid lambda" }
+- ignore: { name: "Avoid lambda using `infix`" }
+- ignore: { name: "Use section" }
+- ignore: { name: "Use record patterns" }
+- ignore: { name: "Use if" }
+
+# Low-level bit-twiddling / binary serialization modules intentionally use
+# explicit bitwise shifts and manual loop structures for GHC core performance.
+- ignore:
+    within:
+      - Canontra.Canonical.SIMDScan
+      - Canontra.Canonical.FastScan
+      - Canontra.Cache.SlabV6
+      - Canontra.Cache.SlabV7
+      - Canontra.Analysis.CSRGraph
+    name: "Use camelCase"

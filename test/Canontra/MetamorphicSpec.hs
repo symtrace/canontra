@@ -1367,9 +1367,9 @@ spec = do
       -- -----------------------------------------------------------------------
       describe "Gate 1: Scope-Aware Bound Lexical Alpha-Canonicalization" $ do
 
-        it "verifies engineVersion and normalizationVersion are bumped to 0.3.0" $ do
-          engineVersion `shouldBe` "0.3.0"
-          normalizationVersion `shouldBe` "0.3.0"
+        it "verifies engineVersion and normalizationVersion are bumped to 0.4.0" $ do
+          engineVersion `shouldBe` "0.4.0"
+          normalizationVersion `shouldBe` "0.4.0"
 
         it "identifies canonical bound de Bruijn identifiers via isCanonicalBoundId" $ do
           isCanonicalBoundId "@v1.0" `shouldBe` True

@@ -116,9 +116,9 @@
         {
             "fingerprints": {
                 "call_graph": "ad63a627d92e8a742db85e4d717684431ddfec7e1ac3c7bb3980c3b747e2b9fa",
-                "composite": "0445caaf3be554eee6e1ab358e7da19030fa71c5b45639b390d582b384c34615",
+                "composite": "324a2bc5a2f752175c3b699a83cf23aad6b275d2cffed54a7d6d5f1ff0c1e8ae",
                 "control_flow": "c9c3a8d728952f1cac3779611aa6b324d4bf5ab840d2c8a32000b1dd462e96b7",
-                "data_flow": "cf009d97e449751eb3ed73a789c98e9d4382a4bd534a479bff84bf767487e174",
+                "data_flow": "bfa25260cf5a44cf09dce5c40e3fd0cba0d6b91da990c80efaabd9a1cc2270a2",
                 "declaration": "56ce6052037e0328ba5a23b6753eef03c170cf9744ff0ab335e17bb4f328134c",
                 "dependency": "0fb0672edb9803dc331681c300f14e05482e19c73d0e077d06b19f5e433e727a",
                 "source": "dbe4dcc50bccea77a213cab10814d694bd9c193b6923b8e6594eb3fc076ba166",
@@ -240,8 +240,8 @@
             "path": "tests\\test_options.py"
         }
     ],
-    "repository_fingerprint": "2de9c340c1b7445d3e01f159534bf657ce531c6d770081e1b58de2121b2a127f",
-    "version": "0.3.0",
+    "repository_fingerprint": "d004bdec707f039d6dfb35c5f4ff00fca056999d5bad5fc62a766e91ea6b775b",
+    "version": "0.4.0",
     "whole_repo_call_graph": "fc571f2cfde29e5dfbecca6392b567db53072eee919b06d7bf574d229689db8f",
     "whole_repo_data_flow": "781892b2eb609196f6a5e99a3c63a1f79926e15ebe26de689d5b14f39928f369"
 }

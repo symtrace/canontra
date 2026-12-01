@@ -3,10 +3,10 @@
 
 {- |
 Module      : Canontra.CLI.Cache
-Description : Cache maintenance tooling for canontra v0.3.0.
+Description : Cache maintenance tooling for canontra v0.4.0.
 
 Provides subcommands for inspecting, verifying, cleaning, and pruning
-the CNTR\x06 memory-mapped slab cache (.canontra/cache.bin).
+CNTR\x07, CNTR\x06, and CNTR\x05 binary caches (.canontra/cache.bin).
 -}
 module Canontra.CLI.Cache
   ( CacheAction (..)
@@ -20,18 +20,64 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy.Char8 as LBSC
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
+import Data.Word (Word16, Word32)
 import System.Directory (doesFileExist, removeFile)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
 
-import Canontra.Cache.Common (MerkleCache (..))
+import Canontra.Cache.Common (MerkleCache (..), readWord16LE, readWord32LE)
 import Canontra.Cache.PagedCache
   ( decodeBinaryCacheV5WithRecovery
   , readPagedCacheFileResilient
   , verifyHeaderCRC
   , writePagedCacheFile
   )
+import Canontra.Cache.SlabV6
+  ( decodeSlabV6Resilient
+  , readSlabCacheFileResilient
+  , verifySlabHeaderCRC
+  , writeSlabCacheFile
+  )
+import Canontra.Cache.SlabV7
+  ( decodeSlabV7Resilient
+  , readSlabV7FileResilient
+  , verifySlabV7HeaderCRC
+  , writeSlabV7File
+  )
+
+detectCacheVersion :: BS.ByteString -> Word16
+detectCacheVersion bs
+  | BS.length bs >= 6 && BS.take 4 bs == "CNTR" = readWord16LE bs 4
+  | otherwise = 0
+
+inspectCacheStats :: BS.ByteString -> (T.Text, T.Text, Bool, Int, Int, [Word32])
+inspectCacheStats rawBytes =
+  let sizeBytes = BS.length rawBytes
+      ver = detectCacheVersion rawBytes
+  in case ver of
+    7 ->
+      let headerOk = verifySlabV7HeaderCRC rawBytes
+          (entries, _, corrupted) = decodeSlabV7Resilient rawBytes
+          cap = if BS.length rawBytes >= 16 then fromIntegral (readWord32LE rawBytes 12) else 0
+          slabStart = 2080 + cap * 64
+          slabCount = if sizeBytes > slabStart then (sizeBytes - slabStart + 4095) `div` 4096 else 0
+      in ("CNTR\\x07", "4KB Incremental Graph Slab Cache", headerOk, Map.size entries, slabCount, corrupted)
+    6 ->
+      let headerOk = verifySlabHeaderCRC rawBytes
+          (entries, _, corrupted) = decodeSlabV6Resilient rawBytes
+          cap = if BS.length rawBytes >= 16 then fromIntegral (readWord32LE rawBytes 12) else 0
+          slabStart = 2080 + cap * 64
+          slabCount = if sizeBytes > slabStart then (sizeBytes - slabStart + 4095) `div` 4096 else 0
+      in ("CNTR\\x06", "4KB Memory-Mapped Slab Cache", headerOk, Map.size entries, slabCount, corrupted)
+    _ ->
+      let headerOk = verifyHeaderCRC rawBytes
+          (mCache, corrupted) = decodeBinaryCacheV5WithRecovery rawBytes
+          entryCount = case mCache of
+            Just c  -> Map.size (unMerkleCache c)
+            Nothing -> 0
+          slabCount = sizeBytes `div` 4096
+      in ("CNTR\\x05", "4KB Paged Radix Cache", headerOk, entryCount, slabCount, corrupted)
 
 -- | Target operation for the 'canontra cache' command.
 data CacheAction
@@ -74,12 +120,7 @@ runInfo cacheFile asJson = do
     else do
       rawBytes <- BS.readFile cacheFile
       let sizeBytes = BS.length rawBytes
-          headerOk  = verifyHeaderCRC rawBytes
-          (mCache, corrupted) = decodeBinaryCacheV5WithRecovery rawBytes
-          entryCount = case mCache of
-            Just c  -> Map.size (unMerkleCache c)
-            Nothing -> 0
-          slabCount = sizeBytes `div` 4096
+          (verLabel, verDesc, headerOk, entryCount, slabCount, corrupted) = inspectCacheStats rawBytes
 
       if asJson
         then LBSC.putStrLn $ AesonPretty.encodePretty $ object
@@ -88,7 +129,7 @@ runInfo cacheFile asJson = do
           , "size_bytes"           .= sizeBytes
           , "entries_count"        .= entryCount
           , "slab_pages_count"     .= slabCount
-          , "format_version"       .= ("CNTR\\x05" :: T.Text)
+          , "format_version"       .= verLabel
           , "header_crc_valid"     .= headerOk
           , "corrupted_pages_count".= length corrupted
           ]
@@ -97,7 +138,7 @@ runInfo cacheFile asJson = do
           putStrLn "  CANONTRA CACHE INFO"
           putStrLn "================================================================================"
           putStrLn $ "  Cache File:          " ++ cacheFile
-          putStrLn $ "  Format Version:      CNTR\\x05 (4KB Paged Radix Cache)"
+          putStrLn $ "  Format Version:      " ++ T.unpack verLabel ++ " (" ++ T.unpack verDesc ++ ")"
           putStrLn $ "  File Size:           " ++ show sizeBytes ++ " bytes (" ++ show (sizeBytes `div` 1024) ++ " KB)"
           putStrLn $ "  Indexed Files:       " ++ show entryCount ++ " records"
           putStrLn $ "  Slab Pages:          " ++ show slabCount ++ " pages (4096 bytes/page)"
@@ -124,11 +165,8 @@ runVerify cacheFile asJson = do
       exitWith (ExitFailure 4)
     else do
       rawBytes <- BS.readFile cacheFile
-      let sizeBytes = BS.length rawBytes
-          headerOk  = verifyHeaderCRC rawBytes
-          (_, corrupted) = decodeBinaryCacheV5WithRecovery rawBytes
-          totalSlabs = sizeBytes `div` 4096
-          validSlabs = totalSlabs - length corrupted
+      let (_, _, headerOk, _, totalSlabs, corrupted) = inspectCacheStats rawBytes
+          validSlabs = max 0 (totalSlabs - length corrupted)
           isClean = headerOk && null corrupted
 
       if asJson
@@ -206,18 +244,40 @@ runPrune rootDir cacheFile asJson = do
         else do
           putStrLn $ "No active cache to prune at: " ++ cacheFile
     else do
-      cache <- readPagedCacheFileResilient cacheFile
-      let allEntries = Map.toList (unMerkleCache cache)
-          originalCount = length allEntries
-      keptEntries <- filterM (\(normPath, _) -> doesFileExist (rootDir </> normPath)) allEntries
-      let retainedCount = length keptEntries
-          prunedCount   = originalCount - retainedCount
-
-      if prunedCount > 0
-        then do
-          let updatedCache = MerkleCache (Map.fromList keptEntries)
-          writePagedCacheFile cacheFile updatedCache
-        else pure ()
+      rawBytes <- BS.readFile cacheFile
+      let ver = detectCacheVersion rawBytes
+      (originalCount, retainedCount) <- case ver of
+        7 -> do
+          (entriesMap, mRepo, _) <- readSlabV7FileResilient cacheFile
+          let allEntries = Map.toList entriesMap
+              origCount = length allEntries
+          keptEntries <- filterM (\(normPath, _) -> doesFileExist (rootDir </> normPath)) allEntries
+          let retCount = length keptEntries
+          if origCount - retCount > 0
+            then writeSlabV7File cacheFile (map snd keptEntries) mRepo
+            else pure ()
+          pure (origCount, retCount)
+        6 -> do
+          (entriesMap, mRepo, _) <- readSlabCacheFileResilient cacheFile
+          let allEntries = Map.toList entriesMap
+              origCount = length allEntries
+          keptEntries <- filterM (\(normPath, _) -> doesFileExist (rootDir </> normPath)) allEntries
+          let retCount = length keptEntries
+          if origCount - retCount > 0
+            then writeSlabCacheFile cacheFile [(p, m, b) | (p, (m, b)) <- keptEntries] mRepo
+            else pure ()
+          pure (origCount, retCount)
+        _ -> do
+          cache <- readPagedCacheFileResilient cacheFile
+          let allEntries = Map.toList (unMerkleCache cache)
+              origCount = length allEntries
+          keptEntries <- filterM (\(normPath, _) -> doesFileExist (rootDir </> normPath)) allEntries
+          let retCount = length keptEntries
+          if origCount - retCount > 0
+            then writePagedCacheFile cacheFile (MerkleCache (Map.fromList keptEntries))
+            else pure ()
+          pure (origCount, retCount)
+      let prunedCount = originalCount - retainedCount
 
       if asJson
         then LBSC.putStrLn $ AesonPretty.encodePretty $ object

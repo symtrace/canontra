@@ -1,6 +1,6 @@
 # Canontra Real-World Benchmark Protocol and Execution Instructions
 
-Version: v0.3.0.0 (Release v0.3.0) Deep Algebraic Equivalence & CSR-Native CIA 2.0 Architecture
+Version: v0.4.0.0 (Release v0.4.0) Ultra-Low-Latency Engine & `canontra snap` Harness
 Author: Jash Thakkar & SymtraceLabs Engineering Team
 Status: Benchmark Execution Protocol
 
@@ -120,17 +120,23 @@ Ensure the Canontra standalone binary is compiled with optimization flag -O2:
 
 ```bash
 # Build optimized production binary
-stack build --copy-bins --local-bin-path ./dist-bin --ghc-options="-O2"
+stack install --local-bin-path ./dist-bin --ghc-options="-O2" --pedantic
 
-# Verify executable is functional and reports version 0.3.0
+# Verify executable is functional and reports version 0.4.0
 ./dist-bin/canontra version
 ```
 
 On Windows PowerShell:
 
 ```powershell
-stack build --copy-bins --local-bin-path .\dist-bin --ghc-options="-O2"
+stack install --local-bin-path .\dist-bin --ghc-options="-O2" --pedantic
 .\dist-bin\canontra.exe version
+```
+
+Or run the automated `v0.4.0` 15-repository runner (uses sub-millisecond `.NET ProcessStartInfo` timing and cleans `.canontra/` artifacts after each repo):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File researchBenchmarks\run_v0.4.0_benchmarks.ps1
 ```
 
 ### Step 2: Workspace Staging Preparation

@@ -18,12 +18,17 @@ f-strings, slices, comprehensions, and structured parse error diagnostics.
 -}
 module Canontra.Parser.Python
   ( parsePythonSource
+  , parsePythonTokens
   , tokenizePython
+  , PyToken (..)
+  , LocatedToken (..)
   , advanceColumn
   ) where
 
 import Control.DeepSeq (NFData)
 import Data.Char (digitToInt, isAlpha, isAlphaNum, isDigit, isHexDigit, isOctDigit, isSpace)
+import Data.Set (Set)
+import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Read as TR
@@ -36,6 +41,20 @@ import Canontra.IR.Expression
 import Canontra.IR.Program
 import Canontra.Types (ParseError (..))
 
+-- | Parse an already-tokenized Python token stream into a unified 'Program'.
+parsePythonTokens :: FilePath -> [LocatedToken] -> Either ParseError Program
+parsePythonTokens filePath tokens =
+  case parsePythonTopLevel filePath tokens of
+    Left err -> Left err
+    Right (decls, imps, stmts) ->
+      let modul = Module
+            { modName         = T.pack filePath
+            , modImports      = imps
+            , modDeclarations = decls
+            , modStatements   = stmts
+            }
+      in Right (Program [modul] "python")
+
 -- | Main entry point: parses a Python source string into a 'Program'.
 parsePythonSource :: FilePath -> Text -> Either ParseError Program
 parsePythonSource filePath input =
@@ -44,16 +63,7 @@ parsePythonSource filePath input =
       Left (line, col, msg) ->
         Left (ParseError filePath line col (T.pack msg))
       Right tokens ->
-        case parsePythonTopLevel filePath tokens of
-          Left err -> Left err
-          Right (decls, imps, stmts) ->
-            let modul = Module
-                  { modName         = T.pack filePath
-                  , modImports      = imps
-                  , modDeclarations = decls
-                  , modStatements   = stmts
-                  }
-            in Right (Program [modul] "python")
+        parsePythonTokens filePath tokens
 
 -- ============================================================================
 -- Lexer Types & Token Definition
@@ -438,14 +448,17 @@ lexNumber t
                 Right (n, _) -> (TokNum n, T.drop len t, len)
                 Left _       -> (TokNum 0, T.drop len t, len)
 
-isPyKeyword :: Text -> Bool
-isPyKeyword k = k `elem`
+pyKeywordSet :: Set Text
+pyKeywordSet = Set.fromList
   [ "False", "None", "True", "and", "as", "assert", "async", "await"
   , "break", "class", "continue", "def", "del", "elif", "else", "except"
   , "finally", "for", "from", "global", "if", "import", "in", "is"
   , "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try"
   , "while", "with", "yield"
   ]
+
+isPyKeyword :: Text -> Bool
+isPyKeyword k = Set.member k pyKeywordSet
 
 -- ============================================================================
 -- Recursive Descent Parser
