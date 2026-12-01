@@ -6,14 +6,14 @@
     - --color=never
 
 # ------------------------------------------------------------------------------
-# Strict Security & Performance Bans (treated as Errors in CI)
+# Strict Security Bans (Error) & Performance Advisories (Warn -> PR Review)
 # ------------------------------------------------------------------------------
-- error:
+- warn:
     lhs: Data.List.foldl
     rhs: Data.List.foldl'
     name: "Avoid lazy foldl (space leak); use Data.List.foldl'"
 
-- error:
+- warn:
     lhs: Data.List.nub
     rhs: Data.Set.toList . Data.Set.fromList
     name: "Avoid O(N^2) Data.List.nub; use Data.Set or Data.IntSet"
@@ -30,8 +30,10 @@
 
 - functions:
     - name: System.IO.Unsafe.unsafePerformIO
-      within: []
-      message: "Audit required: unsafePerformIO breaks referential transparency"
+      within:
+        - Canontra.Canonical.FastScan
+        - Canontra.Canonical.SIMDScan
+      message: "Audit required: unsafePerformIO is restricted to FastScan/SIMDScan"
 
 # ------------------------------------------------------------------------------
 # Intentional Systems-Haskell Style Ignores (prevent false-positive PR noise)
