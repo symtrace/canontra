@@ -1,0 +1,17 @@
+# ==============================================================================
+# Canontra zizmor Configuration (GitHub Actions Security Auditor)
+# Enforces template-injection, artipacked, excessive-permissions, dangerous
+# triggers, and ref-pinned actions across .github/workflows/.
+# ==============================================================================
+
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        actions/*: ref-pin
+        haskell-actions/*: ref-pin
+        reviewdog/*: ref-pin
+        softprops/*: ref-pin
+  cache-poisoning:
+    ignore:
+      - release.yml

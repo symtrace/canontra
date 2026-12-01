@@ -45,13 +45,18 @@ jobs:
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Determine Release Tag
         shell: bash
+        env:
+          TAG_INPUT: ${{ github.event.inputs.tag_name }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
+          TAG="${TAG_INPUT:-${REF_NAME}}"
           if [[ ! "$TAG" =~ ^v[0-9] ]]; then
-            TAG="v0.1.0"
+            TAG="v0.4.0"
           fi
           echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
           echo "Building artifacts for release: ${TAG}"
@@ -147,13 +152,18 @@ jobs:
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Determine Release Tag
         shell: bash
+        env:
+          TAG_INPUT: ${{ github.event.inputs.tag_name }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
+          TAG="${TAG_INPUT:-${REF_NAME}}"
           if [[ ! "$TAG" =~ ^v[0-9] ]]; then
-            TAG="v0.1.0"
+            TAG="v0.4.0"
           fi
           echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
 
@@ -166,7 +176,7 @@ jobs:
       - name: Aggregate SHA-256 Checksums
         run: |
           cd release-assets
-          cat *.sha256 | sort -u > SHA256SUMS.txt
+          cat ./*.sha256 | sort -u > SHA256SUMS.txt
           echo "=== Calculated SHA256 Checksums ==="
           cat SHA256SUMS.txt
 

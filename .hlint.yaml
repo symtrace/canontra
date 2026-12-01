@@ -28,10 +28,10 @@
     rhs: System.Process.readProcessWithExitCode
     name: "Security: Avoid shell-invoking spawnCommand; use argv-based readProcessWithExitCode"
 
-- warn:
-    lhs: System.IO.Unsafe.unsafePerformIO
-    rhs: ""
-    name: "Audit required: unsafePerformIO breaks referential transparency"
+- functions:
+    - name: System.IO.Unsafe.unsafePerformIO
+      within: []
+      message: "Audit required: unsafePerformIO breaks referential transparency"
 
 # ------------------------------------------------------------------------------
 # Intentional Systems-Haskell Style Ignores (prevent false-positive PR noise)

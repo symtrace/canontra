@@ -30,6 +30,8 @@ jobs:
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Haskell GHC & Stack
         uses: haskell-actions/setup@v2
