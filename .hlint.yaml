@@ -4,6 +4,7 @@
 
 - arguments:
     - --color=never
+    - -XNoPatternSynonyms
 
 # ------------------------------------------------------------------------------
 # Strict Security Bans (Error) & Performance Advisories (Warn -> PR Review)
